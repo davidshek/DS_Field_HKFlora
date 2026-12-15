@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Automated verification of compiled app/data JSON bundles."""
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "app" / "data"
+
+
+def main() -> None:
+    meta = json.loads((DATA_DIR / "meta.json").read_text(encoding="utf-8"))
+    idx = json.loads((DATA_DIR / "index.json").read_text(encoding="utf-8"))
+    traits = json.loads((DATA_DIR / "traits.json").read_text(encoding="utf-8"))
+    fams = json.loads((DATA_DIR / "families.json").read_text(encoding="utf-8"))
+    gens = json.loads((DATA_DIR / "genera.json").read_text(encoding="utf-8"))
+    s2t = json.loads((DATA_DIR / "s2t.json").read_text(encoding="utf-8"))
+
+    # Load all species chunks
+    sp_all = {}
+    for i in range(8):
+        ch = json.loads((DATA_DIR / "species_chunks" / f"sp_{i}.json").read_text(encoding="utf-8"))
+        sp_all.update(ch)
+
+    assert meta["stats"]["hkFamilies"] == 263, f"Expected 263 public HK families, got {meta['stats']['hkFamilies']}"
+    assert meta["stats"]["hkSpecies"] == 3348, f"Expected 3348 public HK species, got {meta['stats']['hkSpecies']}"
+    assert "S_HK_13421" in sp_all and sp_all["S_HK_13421"]["zhHK"] == "膜質線柱蘭"
+    assert meta["stats"]["hkFerns"] == 233, f"Expected 233 public HK ferns, got {meta['stats']['hkFerns']}"
+    assert "kfbgFernSpecies" not in meta["stats"], "Public meta.json must not leak kfbgFernSpecies!"
+    assert "dictTerms" not in meta["stats"] and "latinTerms" not in meta["stats"], "Public meta.json must not leak dictionary stats!"
+    assert len(idx["species"]) == len(sp_all), "Index species count != chunks species count"
+    assert len(s2t["chars"]) > 800, "S2T char map unexpectedly small"
+
+    # Verify Plant Type repair: zero invalid plant types among HK species
+    valid_pt = {"被子植物（雙子葉植物）", "被子植物（單子葉植物）", "蕨類植物", "裸子植物"}
+    bad_pt = [s["id"] for s in idx["species"] if s["hk"] and s["pt"] not in valid_pt]
+    assert not bad_pt, f"Found {len(bad_pt)} HK species with invalid Plant Type: {bad_pt[:5]}"
+
+    print("PASS: Core schema, counts, Plant Type repair & S2T verified!")
+
+    # Verify organ splitting on 4 iconic HK species
+    sp_by_short = {v["sciShort"].lower(): v for v in sp_all.values() if v["isHK"]}
+    for name in ("acacia confusa", "ficus microcarpa", "rhodomyrtus tomentosa", "acanthus ilicifolius"):
+        sp = sp_by_short.get(name)
+        assert sp is not None, f"Missing {name}"
+        print(f"\n=== {sp['sci']} ({sp['zhHK']} / {sp['zhSZ']}) [src={sp['src']}] ===")
+        for lang, key in (("EN", "fohk"), ("ZH", "fosz")):
+            block = sp.get(key)
+            if not block:
+                print(f"  {lang}: NONE")
+                continue
+            orgs = block["organs"]
+            summary = {k: (v[:48] + "…" if len(v) > 48 else v) for k, v in orgs.items() if v}
+            print(f"  {lang} organs: {summary}")
+        print(f"  Traits ({len(sp['traits'])}): {sp['traits'][:12]}")
+
+    # Verify key traits & indumentum overview
+    print("\n=== Spot-check Key Traits & Indumentum ===")
+    all_t = {t["id"]: t for t in traits["traits"]}
+    all_t.update({t["id"]: t for t in traits["indumentum"]})
+    for tid in ("ind_stellate", "ind_glandular", "ind_strigose", "ind_medifixed", "leaf_hair_stellate", "leaf_3veined", "leaf_phyllode", "fruit_legume", "habit_latex"):
+        t = all_t[tid]
+        ex = [(e["sci"], e["zh"]) for e in t["examples"][:3]]
+        print(f"  {tid:20s} ({t['zh']} / {t['en']}): HK sp={t['hkSpeciesCount']}, fam={t['hkFamilyCount']} (direct={len(t['directFamilies'])}), gen={t['hkGenusCount']} (direct={len(t['directGenera'])}), ex={ex}")
+
+    # Verify dichotomous keys have internal links
+    fam_keys_linked = sum(1 for f in fams.values() for k in (f["keyEn"] + f["keyZh"]) if k["targetId"])
+    gen_keys_linked = sum(1 for g in gens.values() for k in (g["keyEn"] + g["keyZh"]) if k["targetId"])
+    print(f"\nPASS: Dichotomous keys linked -> Family->Genus links={fam_keys_linked}, Genus->Species links={gen_keys_linked}")
+    assert fam_keys_linked > 500 and gen_keys_linked > 1500
+
+    # Phase 2 Verification: top_keys.json, family_guides.json & Species Quick-ID
+    top_keys = json.loads((DATA_DIR / "top_keys.json").read_text(encoding="utf-8"))
+    fguides = json.loads((DATA_DIR / "family_guides.json").read_text(encoding="utf-8"))
+    hk_fids = {f["id"] for f in idx["families"] if f["hk"]}
+    reached = set()
+    for sec in top_keys.values():
+        for cp in sec.get("couplets", []):
+            if cp.get("targetFamily"):
+                reached.add(cp["targetFamily"])
+            for fid in cp.get("familyChoices", []):
+                reached.add(fid)
+            if cp.get("nextSection"):
+                assert cp["nextSection"] in top_keys, f"Broken nextSection: {cp['nextSection']}"
+        for fid in sec.get("otherFamilies", []):
+            reached.add(fid)
+    assert reached == hk_fids, f"Top keys coverage mismatch: missing={hk_fids - reached}"
+    assert len(top_keys["ferns"]["couplets"]) == 24, f"Expected 24 public fern family key leads, got {len(top_keys['ferns']['couplets'])}"
+    curated_fams = sum(1 for v in fguides["families"].values() if v.get("core"))
+    curated_gens = sum(1 for v in fguides["genera"].values() if v.get("core"))
+    print(f"PASS: Phase 2/5 top_keys covers ALL {len(reached)}/{len(hk_fids)} HK families (incl. KFBG 58-couplet Fern Key)! Curated guides: {curated_fams} families, {curated_gens} genera.")
+
+    print("\n=== Spot-check Phase 2 Species Field Quick-ID ===")
+    for name in ("ficus microcarpa", "acacia confusa", "mallotus paniculatus", "rhodomyrtus tomentosa"):
+        sp = sp_by_short.get(name)
+        if not sp:
+            continue
+        q = sp.get("quickId", {})
+        non_empty = {k: v for k, v in q.items() if v}
+        print(f"  {sp['sciShort']} ({sp['zhHK']}): {non_empty}")
+
+    # Phase 3 & Content Audit Zero-False-Positive Verification
+    print("\n=== Phase 3 & Content Audit Verification ===")
+    apg4 = json.loads((DATA_DIR / "apg4_map.json").read_text(encoding="utf-8"))
+    assert apg4["totalFamilies"] == 263, f"Expected 263 public APG4 rows, got {apg4['totalFamilies']}"
+    assert apg4["changedCount"] >= 60, f"Expected >=60 changed/split families, got {apg4['changedCount']}"
+    for row in apg4["rows"]:
+        assert row["targets"], f"Empty APG targets for {row['fohkSci']}"
+        for t in row["targets"]:
+            assert t["apgSci"] and t["apgZh"], f"Missing APG sci/zh in {row['fohkSci']}: {t}"
+
+    # Verify iconic APG IV splits at species level
+    assert sp_by_short["acacia confusa"]["apgFam"] == "Fabaceae"
+    assert sp_by_short["acacia confusa"]["cuhkUrl"].endswith("/factsheet-pro/acacia-confusa/")
+    assert sp_by_short["abelia chinensis"]["cuhkUrl"] == "", "Abelia chinensis must not have a guessed 404 CUHK URL"
+    assert sp_by_short["callicarpa nudiflora"]["apgFam"] == "Lamiaceae"
+    assert sp_by_short["glochidion eriocarpum"]["apgFam"] == "Phyllanthaceae"
+    assert sp_by_short["ardisia crenata"]["apgFam"] == "Primulaceae"
+    assert sp_by_short["eurya chinensis"]["apgFam"] == "Pentaphylacaceae"
+    assert sp_by_short["avicennia marina"]["apgFam"] == "Acanthaceae"
+
+    # Verify Content Audit bug fixes
+    bad_syc = [s["id"] for s in idx["species"] if s["hk"] and s["fid"] != "F_moraceae" and "flower_syconium" in s["tr"]]
+    assert not bad_syc, f"Non-Moraceae species tagged flower_syconium: {bad_syc[:5]}"
+
+    bad_spaces = [v["id"] for v in sp_all.values() if v.get("illus") and " " in v["illus"]]
+    assert not bad_spaces, f"Illustration URLs with unencoded spaces: {bad_spaces}"
+
+    bambusa_hk = [s for s in idx["species"] if s["hk"] and s["gid"] == "G_bambusa"]
+    bambusa_ok = sum(1 for s in bambusa_hk if "Bamboo 竹類" in sp_all[s["id"]]["quickId"]["growthForm"])
+    assert bambusa_ok == len(bambusa_hk) and bambusa_ok == 45, f"Bambusa bamboo tagging mismatch: {bambusa_ok}/{len(bambusa_hk)}"
+
+    non_poa_bam = [s["id"] for s in idx["species"] if s["hk"] and s["fid"] != "F_poaceae" and "Bamboo 竹類" in (sp_all[s["id"]].get("quickId") or {}).get("growthForm", [])]
+    assert not non_poa_bam, f"Non-Poaceae tagged Bamboo: {non_poa_bam}"
+
+    # Verify Reference/科屬口訣.txt integration
+    poems_cnt = sum(1 for v in fguides["families"].values() if v.get("poem"))
+    verses_cnt = sum(1 for v in fguides["families"].values() if v.get("classicVerse"))
+    assert poems_cnt >= 95 and verses_cnt >= 25, f"Mnemonics count too low: verses={verses_cnt}, poems={poems_cnt}"
+    assert "木蘭科" in fguides["families"]["F_magnoliaceae"]["classicVerse"]
+    assert fguides["families"]["F_rubiaceae"]["poem"], "Missing Rubiaceae poem from 科屬口訣.txt"
+
+    # Verify Mimosa diplotricha is NOT falsely marked Simple 單葉
+    mim = sp_by_short.get("mimosa diplotricha")
+    if mim:
+        assert "Simple 單葉" not in mim["quickId"]["leafType"], "Mimosa diplotricha falsely marked Simple!"
+
+    # Verify v3.5.0 Zero-Leakage Public Data & AES-256 Encrypted Vault Integrity
+    print("\n=== v3.5.0 Zero-Leakage Public Bundle & Encrypted Vault Verification ===")
+    assert not (DATA_DIR / "botanical_dict.json").exists(), "Plaintext botanical_dict.json must NOT exist in app/data/!"
+    assert not (DATA_DIR / "latin_dict.json").exists(), "Plaintext latin_dict.json must NOT exist in app/data/!"
+    assert "F_monachosoraceae" not in fams, "KFBG-only F_monachosoraceae leaked into public families.json!"
+    kfbg_leaks_f = [k for k, v in fams.items() if v.get("zhSrc") == "kfbg"]
+    kfbg_leaks_g = [k for k, v in gens.items() if v.get("zhSrc") == "kfbg"]
+    kfbg_leaks_s = [k for k, v in sp_all.items() if v.get("zhSrc") == "kfbg" or k.startswith("S_KFBG_")]
+    assert not kfbg_leaks_f and not kfbg_leaks_g and not kfbg_leaks_s, (
+        f"KFBG leaked into public bundles: f={len(kfbg_leaks_f)}, g={len(kfbg_leaks_g)}, s={len(kfbg_leaks_s)}"
+    )
+    pub_fern_traits = [t for t in traits["traits"] if t["organ"] == "fern"]
+    assert not pub_fern_traits, f"fern_* traits leaked into public traits.json: {len(pub_fern_traits)}"
+    assert not any(o["id"] == "fern" for o in traits["organs"]), "fern organ leaked into public traits.json!"
+
+    # Verify ZERO occurrence of local passphrase anywhere in app/ or scripts/
+    import sys as _sys
+    _sys.path.insert(0, str(ROOT / "scripts"))
+    from vault_crypto import decrypt_vault_to_json, load_vault_passphrase
+    pw = load_vault_passphrase()
+    for scan_dir in (ROOT / "app", ROOT / "scripts"):
+        for fp in scan_dir.rglob("*"):
+            if fp.is_file() and fp.suffix in (".js", ".html", ".css", ".json", ".py", ".txt", ".md"):
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+                assert pw not in txt, f"CRITICAL: Passphrase found in tracked file {fp}!"
+
+    # Decrypt all 4 vaults & verify 100% lossless content restoration
+    v_chk = decrypt_vault_to_json(DATA_DIR / "vault_check.enc", pw)
+    assert v_chk.get("ok") is True, "vault_check.enc failed!"
+
+    v_kfbg = decrypt_vault_to_json(DATA_DIR / "vault_kfbg.enc", pw)
+    assert len(v_kfbg["familiesDetail"]) == 47, f"Expected 47 KFBG fern families in vault, got {len(v_kfbg['familiesDetail'])}"
+    assert len(v_kfbg["generaDetail"]) == 96, f"Expected 96 KFBG fern genera in vault, got {len(v_kfbg['generaDetail'])}"
+    assert len(v_kfbg["speciesDetail"]) == 246, f"Expected 246 KFBG fern species in vault, got {len(v_kfbg['speciesDetail'])}"
+    assert len(v_kfbg["fernTraits"]["traits"]) >= 30, "Missing fern traits in vault!"
+    assert v_kfbg["fernTopKey"] and len(v_kfbg["fernTopKey"]["couplets"]) >= 110, "Missing 58-couplet KFBG fern key in vault!"
+    print(f"PASS: vault_kfbg.enc decrypted & verified! (47 fams, 96 gens, 246 sps, {len(v_kfbg['fernTraits']['traits'])} fern traits)")
+
+    bdict = decrypt_vault_to_json(DATA_DIR / "vault_en_dict.enc", pw)
+    assert bdict["stats"]["totalTerms"] >= 5000, f"Expected >=5000 dict terms, got {bdict['stats']['totalTerms']}"
+    bdict_map = {e["t"].lower(): e for e in bdict["entries"]}
+    for chk_w in ("acuminate", "glabrous", "puberulent", "stellate", "stipule", "indusium", "caducous"):
+        assert chk_w in bdict_map and bdict_map[chk_w]["defs"], f"Missing key dictionary term: {chk_w}"
+    print(f"PASS: vault_en_dict.enc decrypted & verified! ({bdict['stats']['totalTerms']:,} terms)")
+
+    ldict = decrypt_vault_to_json(DATA_DIR / "vault_latin_dict.enc", pw)
+    assert ldict["stats"]["totalTerms"] >= 18000, f"Expected >=18000 Latin terms, got {ldict['stats']['totalTerms']}"
+    assert ldict["stats"]["totalLore"] >= 900, f"Expected >=900 flower lore entries, got {ldict['stats']['totalLore']}"
+    by_src = ldict["stats"]["bySource"]
+    for sk in ("Gledhill", "JohnsonSmith", "Harrison", "Dietz"):
+        assert by_src.get(sk, 0) >= 900, f"Low/missing Latin source {sk}: {by_src.get(sk, 0)}"
+    bad_pua = sum(1 for e in ldict["entries"] for d in e["defs"] if "\ufffd" in d["d"] or any(0xE000 <= ord(c) <= 0xF8FF for c in d["d"]))
+    assert bad_pua == 0, f"Found {bad_pua} garbled Latin entries!"
+    print(f"PASS: vault_latin_dict.enc decrypted & verified! ({ldict['stats']['totalTerms']:,} Latin terms + {ldict['stats']['totalLore']:,} flower lore)")
+    print("PASS: ZERO plaintext leakage in public app/data/ and ZERO passphrase trace in app/ & scripts/!")
+
+    print(f"PASS: Phase 3 verified! Public APG4={apg4['totalFamilies']} fams ({apg4['changedCount']} changed/split), "
+          f"CUHK verified={meta['stats']['cuhkVerifiedSpecies']}, Mnemonics={verses_cnt} verses / {poems_cnt} poems, "
+          f"0 syconium FPs, 0 URL spaces, 45/45 Bambusa tagged.")
+
+
+if __name__ == "__main__":
+    main()

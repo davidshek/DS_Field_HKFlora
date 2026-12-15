@@ -1,0 +1,20 @@
+# Raw source datasets & local reference texts (kept locally only)
+FOHK/
+FOSZ/
+Reference/
+Record/
+.agents/
+
+# Never commit unencrypted reference-book dictionaries
+app/data/botanical_dict.json
+app/data/latin_dict.json
+
+# Local version snapshots (kept locally for rollback.bat)
+versions/
+
+# Python & OS artifacts
+__pycache__/
+*.py[cod]
+.DS_Store
+Thumbs.db
+desktop.ini

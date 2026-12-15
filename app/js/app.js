@@ -1,0 +1,309 @@
+/**
+ * Hong Kong Field Flora (FOHK × FOSZ) — Main Entry Point
+ */
+import {
+  applyTheme,
+  checkForAppUpdate,
+  esc,
+  exportUserBackup,
+  initStore,
+  isVaultUnlocked,
+  lockVault,
+  performSafeAppUpdate,
+  saveLocal,
+  showToast,
+  state,
+} from './store.js';
+import { navigate, parseRoute } from './router.js';
+import { renderBrowseView } from './views/browseView.js';
+import { renderKeyView } from './views/keyView.js';
+import { renderTraitKeyView } from './views/traitKeyView.js';
+import { renderDetailView } from './views/detailView.js';
+import { renderGlossaryView } from './views/glossaryView.js';
+import { renderStudyView } from './views/studyView.js';
+import { renderNotebookView } from './views/notebookView.js';
+import { renderFloatingCompareBar } from './compareModal.js';
+import { openDictModal } from './dictModal.js';
+
+const mainEl = document.getElementById('main-view');
+
+function updateNavActive(tab) {
+  document.querySelectorAll('[data-tab]').forEach((a) => {
+    const t = a.dataset.tab;
+    const isMatch = t === tab || (t === 'learn' && (tab === 'glossary' || tab === 'study'));
+    a.classList.toggle('active', isMatch);
+  });
+}
+
+function syncVaultChrome() {
+  const unlocked = isVaultUnlocked();
+  document.querySelectorAll('[data-vault-only]').forEach((el) => {
+    el.hidden = !unlocked;
+  });
+  const mLearn = document.getElementById('mnav-learn-link');
+  if (mLearn) {
+    mLearn.setAttribute('href', unlocked ? '#/glossary' : '#/study');
+    const ico = mLearn.querySelector('.mnav-ico');
+    const lbl = mLearn.querySelector('.mnav-lbl');
+    if (ico) ico.textContent = unlocked ? '📖' : '🃏';
+    if (lbl) lbl.textContent = unlocked ? '學習' : '測驗';
+  }
+}
+
+async function renderCurrentRoute() {
+  if (!state.ready) return;
+  syncVaultChrome();
+  const route = parseRoute();
+  // Block direct navigation to #/glossary while locked
+  if (route.name === 'glossary' && !isVaultUnlocked()) {
+    navigate('#/browse');
+    return;
+  }
+  updateNavActive(route.tab);
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  try {
+    if (route.name === 'browse') {
+      await renderBrowseView(mainEl, route.params);
+    } else if (route.name === 'keys') {
+      await renderKeyView(mainEl, route.params);
+    } else if (route.name === 'traits') {
+      renderTraitKeyView(mainEl, route.params);
+    } else if (route.name === 'glossary') {
+      await renderGlossaryView(mainEl, route.params);
+    } else if (route.name === 'study') {
+      renderStudyView(mainEl);
+    } else if (route.name === 'notebook') {
+      renderNotebookView(mainEl, route.params);
+    } else if (route.name === 'detail') {
+      await renderDetailView(mainEl, route.rank, route.id, route.params);
+    }
+  } catch (err) {
+    console.error('View render error:', err);
+    mainEl.innerHTML = `<div class="empty-state">載入畫面時發生錯誤：${String(err.message || err)}</div>`;
+  }
+}
+
+function openSettingsDialog() {
+  const dlg = document.getElementById('settings-dialog');
+  const body = document.getElementById('settings-body');
+  const st = state.meta?.stats || {};
+  const vs = state.vaultStats;
+  const unlocked = isVaultUnlocked() && !!vs;
+  const displayFams = unlocked ? vs.hkFamiliesTotal : st.hkFamilies;
+  const displayGens = unlocked ? vs.hkGeneraTotal : st.hkGenera;
+  const displaySps = unlocked ? vs.hkSpeciesTotal : st.hkSpecies;
+  const displayFerns = unlocked ? vs.hkFerns : st.hkFerns;
+  const displayTraits = state.traits.length || st.totalTraits;
+  body.innerHTML = `
+    <div class="form-grid">
+      <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
+        <div>
+          <strong>只顯示香港植物（預設）</strong>
+          <div style="font-size:0.8rem; color:var(--ink-3);">以香港植物誌 ${displaySps || 3348} 種為主；關閉可同時瀏覽 ${st.szOnlySpecies || 654} 種僅見於深圳的鄰近參考物種。</div>
+        </div>
+        <input type="checkbox" id="set-hkonly" ${state.prefs.hkOnly ? 'checked' : ''} style="width:20px; height:20px;" />
+      </label>
+
+      <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
+        <div>
+          <strong>深圳植物誌自動簡轉繁</strong>
+          <div style="font-size:0.8rem; color:var(--ink-3);">將《深圳植物誌》簡體原文即時轉為香港繁體閱讀（不影響搜尋，繁簡一律通搜）。</div>
+        </div>
+        <input type="checkbox" id="set-s2t" ${state.prefs.s2t ? 'checked' : ''} style="width:20px; height:20px;" />
+      </label>
+
+      <label style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
+        <div>
+          <strong>夜間深色模式（Dark Forest）</strong>
+          <div style="font-size:0.8rem; color:var(--ink-3);">適合晚上於電腦或手機溫習；白天行山建議用日間高對比暖紙模式。</div>
+        </div>
+        <input type="checkbox" id="set-dark" ${state.prefs.theme === 'dark' ? 'checked' : ''} style="width:20px; height:20px;" />
+      </label>
+
+      <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.5.0'} · ${state.meta?.version || ''}）</strong><br/>
+        • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
+        ${unlocked ? `
+        • 🌿 香港蕨類誌 (KFBG 2003)：${vs.kfbgFernSpecies} 種中文描述 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬檢索 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
+        • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
+        • 🏛️ 拉丁學名詞源：${(vs.latinTerms || 0).toLocaleString()} 詞 ＋ ${(vs.latinLore || 0).toLocaleString()} 條花語典故（4 本權威參考書）<br/>
+        ` : ''}
+        • APG IV / PPG I 雙系統對照：${displayFams} 科（其中 ${st.apg4ChangedFamilies || 70} 科涉及合併或屬級拆分）<br/>
+        • 經典科口訣／特徵歌：${st.mnemonicFamilies || 113} 科 · 中大驗證專頁：${st.cuhkVerifiedSpecies || 178} 種<br/>
+        • 蕨類物種：${displayFerns} 種 · 標本館插圖：${st.hkIllus} 種 · 形態特徵：${displayTraits} 項${unlocked ? `（含 ${vs.fernTraits} 項蕨類專屬）` : ''}<br/>
+        <div class="pill-bar" style="margin-top:10px; gap:8px;">
+          <button type="button" class="btn btn-sm btn-primary" id="set-check-update">🔄 檢查並安全更新版本</button>
+          <button type="button" class="btn btn-sm btn-soft" id="set-quick-backup">💾 先匯出 JSON 備份</button>
+          <a href="#/notebook?tab=offline" class="btn btn-sm" id="set-goto-offline">離線包與還原 →</a>
+          ${unlocked ? `<button type="button" class="btn btn-sm" id="set-lock-vault" style="color:var(--ochre);">🔒 重新隱藏進階功能</button>` : ''}
+        </div>
+        <div id="set-update-msg" style="font-size:0.78rem; color:var(--ink-3); margin-top:6px;">
+          💡 手機主畫面 App 更新時請按上方「檢查並安全更新」，<strong>切勿刪除主畫面圖示</strong>，所有筆記、相片與標籤會 100% 保留。
+        </div>
+      </div>
+    </div>
+  `;
+
+  body.querySelector('#set-hkonly').addEventListener('change', (e) => {
+    state.prefs.hkOnly = e.target.checked;
+    saveLocal();
+    renderCurrentRoute();
+  });
+  body.querySelector('#set-s2t').addEventListener('change', (e) => {
+    state.prefs.s2t = e.target.checked;
+    saveLocal();
+    applyTheme();
+    renderCurrentRoute();
+  });
+  body.querySelector('#set-dark').addEventListener('change', (e) => {
+    state.prefs.theme = e.target.checked ? 'dark' : 'light';
+    saveLocal();
+    applyTheme();
+  });
+  body.querySelector('#set-goto-offline').addEventListener('click', () => dlg.close());
+
+  body.querySelector('#set-lock-vault')?.addEventListener('click', () => {
+    lockVault();
+    dlg.close();
+    showToast('🔒 已重新隱藏進階功能，正在重新載入…', 1500);
+    setTimeout(() => location.reload(), 300);
+  });
+
+  body.querySelector('#set-quick-backup')?.addEventListener('click', () => {
+    const d = new Date().toISOString().slice(0, 10);
+    const blob = new Blob([exportUserBackup(true)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hk-flora-backup-full-${d}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('💾 已匯出完整備份檔（含相片、標籤與筆記）');
+  });
+
+  body.querySelector('#set-check-update')?.addEventListener('click', async () => {
+    const msgEl = body.querySelector('#set-update-msg');
+    if (msgEl) msgEl.textContent = '⏳ 正在連線檢查最新版本…';
+    const info = await checkForAppUpdate();
+    if (info.authRequired) {
+      if (msgEl) {
+        msgEl.innerHTML = `
+          <span style="color:var(--ochre); font-weight:700;">🔐 私人門禁登入已過期，請重新驗證以檢查更新（個人紀錄 100% 保留）：</span>
+          <button type="button" id="set-reauth-btn" class="btn btn-sm btn-soft" style="margin-left:6px; min-height:24px; padding:1px 8px; font-size:0.74rem;">🔐 前往驗證登入</button>
+        `;
+        msgEl.querySelector('#set-reauth-btn')?.addEventListener('click', () => {
+          location.href = `${location.origin}${location.pathname}?_reauth=${Date.now()}${location.hash || '#/browse'}`;
+        });
+      }
+      return;
+    }
+    if (info.offline) {
+      if (msgEl) msgEl.innerHTML = `<span style="color:var(--ochre);">📡 目前處於離線或未能連線伺服器，請連網後再試。</span>`;
+      return;
+    }
+    if (info.hasUpdate) {
+      if (msgEl) msgEl.innerHTML = `<strong style="color:var(--primary);">🆕 發現新版本 v${esc(info.remoteAppVer || info.remoteVer)}！正在安全更新（保留所有個人紀錄）…</strong>`;
+      setTimeout(() => performSafeAppUpdate(), 350);
+    } else {
+      if (msgEl) {
+        msgEl.innerHTML = `
+          <span style="color:var(--primary); font-weight:700;">✅ 目前已是最新版本（v${esc(info.localAppVer)}）</span>
+          <button type="button" id="set-force-reload" class="btn btn-sm" style="margin-left:6px; min-height:24px; padding:1px 8px; font-size:0.74rem;">仍要強制重載新版快取</button>
+        `;
+        msgEl.querySelector('#set-force-reload')?.addEventListener('click', () => performSafeAppUpdate());
+      }
+    }
+  });
+
+  dlg.showModal();
+}
+
+function bindGlobalChrome() {
+  document.getElementById('btn-dict-global')?.addEventListener('click', () => {
+    if (!isVaultUnlocked()) return;
+    openDictModal('');
+  });
+
+  document.getElementById('btn-theme').addEventListener('click', () => {
+    state.prefs.theme = state.prefs.theme === 'dark' ? 'light' : 'dark';
+    saveLocal();
+    applyTheme();
+    showToast(state.prefs.theme === 'dark' ? '已切換深色模式' : '已切換日間高對比模式', 1400);
+  });
+
+  document.getElementById('btn-s2t-global').addEventListener('click', () => {
+    state.prefs.s2t = !state.prefs.s2t;
+    saveLocal();
+    applyTheme();
+    showToast(state.prefs.s2t ? '已開啟：簡轉繁閱讀' : '已切換：原裝簡體閱讀', 1500);
+    renderCurrentRoute();
+  });
+
+  document.getElementById('btn-settings').addEventListener('click', openSettingsDialog);
+
+  // Close buttons & backdrop click for all native <dialog> modals
+  document.addEventListener('click', (e) => {
+    const closeBtn = e.target.closest('[data-close-dialog]');
+    if (closeBtn) {
+      closeBtn.closest('dialog')?.close();
+      return;
+    }
+    if (e.target.tagName === 'DIALOG') {
+      e.target.close();
+    }
+  });
+
+  window.addEventListener('hashchange', renderCurrentRoute);
+  window.addEventListener('flora:compare-changed', renderFloatingCompareBar);
+  window.addEventListener('flora:vault-changed', () => {
+    syncVaultChrome();
+    renderCurrentRoute();
+  });
+}
+
+async function bootstrap() {
+  // Clean cache-busting ?_u=... or ?_reauth=... param from URL bar cleanly
+  if (location.search.includes('_u=') || location.search.includes('_reauth=')) {
+    try {
+      const u = new URL(location.href);
+      u.searchParams.delete('_u');
+      u.searchParams.delete('_reauth');
+      history.replaceState(null, '', `${u.pathname}${u.search}${u.hash}`);
+    } catch (_) {}
+  }
+
+  bindGlobalChrome();
+  try {
+    await initStore();
+    await renderCurrentRoute();
+  } catch (err) {
+    console.error('Init failed:', err);
+    mainEl.innerHTML = `
+      <div class="empty-state">
+        <h3>未能載入離線資料庫</h3>
+        <p>${String(err.message || err)}</p>
+        <p style="font-size:0.85rem; color:var(--ink-3);">請透過 <code>start.bat</code> 啟動本機伺服器（http://localhost:8765）或於 Synology / GitHub Pages 打開，請勿直接以 <code>file://</code> 開啟。</p>
+      </div>`;
+  }
+
+  // Register Service Worker on initial install (skip background re-register when already controlled
+  // so disabling the host won't trigger automatic SW 404 unregistration; updates are strictly manual via Settings/Offline).
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    let swRefreshing = false;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !swRefreshing) {
+        swRefreshing = true;
+        window.location.reload();
+      }
+    });
+    if (!hadController) {
+      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }).catch(() => {});
+    }
+  }
+}
+
+bootstrap();

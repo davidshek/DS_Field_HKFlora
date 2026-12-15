@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="theme-color" content="#1E4D3B" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="香港植物誌" />
+  <title>港深植物誌 · Hong Kong Field Flora</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon.svg" />
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div id="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a href="#/browse" class="brand" aria-label="返回首頁">
+          <img src="./icons/icon.svg" alt="" class="brand-icon" width="32" height="32" />
+          <div class="brand-text">
+            <span class="brand-title">香港植物誌</span>
+            <span class="brand-sub">FOHK × FOSZ Field Flora</span>
+          </div>
+        </a>
+
+        <!-- Desktop Navigation -->
+        <nav class="desktop-nav" aria-label="主導航">
+          <a href="#/browse" class="nav-link" data-tab="browse">香港分類</a>
+          <a href="#/keys" class="nav-link" data-tab="keys">植物檢索表</a>
+          <a href="#/traits" class="nav-link" data-tab="traits">特徵篩選</a>
+          <a href="#/glossary" class="nav-link" data-tab="glossary" data-vault-only hidden>術語詞典</a>
+          <a href="#/study" class="nav-link" data-tab="study">閃卡測驗</a>
+          <a href="#/notebook" class="nav-link" data-tab="notebook">野外紀錄</a>
+        </nav>
+
+        <div class="topbar-actions">
+          <button id="btn-dict-global" class="icon-pill" type="button" title="離線植物英文詞典 & 拉丁學名詞源" aria-label="離線植物詞典與拉丁詞源" data-vault-only hidden>📖</button>
+          <button id="btn-s2t-global" class="icon-pill" type="button" title="切換深圳植物誌簡轉繁顯示">繁</button>
+          <button id="btn-theme" class="icon-pill" type="button" title="切換日間／深色模式" aria-label="切換深色模式">◐</button>
+          <button id="btn-settings" class="icon-pill" type="button" title="設定與離線狀態" aria-label="設定與離線狀態">⚙</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main View Mount Point -->
+    <main id="main-view" class="main-view" tabindex="-1">
+      <div class="loading-screen">
+        <div class="spinner"></div>
+        <p>正在載入香港植物索引與器官特徵資料…</p>
+      </div>
+    </main>
+
+    <!-- Floating 2-3 Species Side-by-Side Compare Bar -->
+    <div id="compare-bar" class="compare-bar" role="region" aria-label="物種並排對比"></div>
+
+    <!-- Mobile Bottom Navigation (5 ergonomic tabs) -->
+    <nav class="mobile-nav" aria-label="手機主導航">
+      <a href="#/browse" class="mnav-item" data-tab="browse">
+        <span class="mnav-ico" aria-hidden="true">🌿</span>
+        <span class="mnav-lbl">分類</span>
+      </a>
+      <a href="#/keys" class="mnav-item" data-tab="keys">
+        <span class="mnav-ico" aria-hidden="true">🔑</span>
+        <span class="mnav-lbl">檢索</span>
+      </a>
+      <a href="#/traits" class="mnav-item" data-tab="traits">
+        <span class="mnav-ico" aria-hidden="true">🔍</span>
+        <span class="mnav-lbl">特徵</span>
+      </a>
+      <a href="#/study" id="mnav-learn-link" class="mnav-item" data-tab="learn">
+        <span class="mnav-ico" aria-hidden="true">🃏</span>
+        <span class="mnav-lbl">測驗</span>
+      </a>
+      <a href="#/notebook" class="mnav-item" data-tab="notebook">
+        <span class="mnav-ico" aria-hidden="true">🗺️</span>
+        <span class="mnav-lbl">紀錄</span>
+      </a>
+    </nav>
+  </div>
+
+  <!-- 2-3 Species Side-by-Side Comparison Dialog -->
+  <dialog id="compare-dialog" class="modal-dialog modal-xl">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>⚖️ 植物種並排詳細對比（速認差異 ＋ 完整原誌）</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="compare-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Settings & Offline Dialog -->
+  <dialog id="settings-dialog" class="modal-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>設定與行山離線模式</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="settings-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Sighting Location & Photo Editor Dialog -->
+  <dialog id="sighting-dialog" class="modal-dialog modal-wide">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="sighting-dialog-title">記錄植物發現地點與相片</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="sighting-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Quick Custom Plant Tag Dialog (v3.1.0) -->
+  <dialog id="tag-dialog" class="modal-dialog">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="tag-dialog-title">🏷️ 管理植物標籤</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="tag-dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Generic Markdown Field Note Editor Dialog (v3.1.0) -->
+  <dialog id="field-note-dialog" class="modal-dialog modal-xl">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="field-note-dialog-title">📝 野外辨識筆記</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="field-note-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Quick Botanical English Dictionary Lookup Dialog (v3.3.0) -->
+  <dialog id="dict-dialog" class="modal-dialog modal-wide">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="dict-dialog-title">📖 英文植物專用詞典（Kew × CSIRO × Botany Illustrated）</h2>
+        <button type="button" class="btn-close" data-close-dialog>&times;</button>
+      </div>
+      <div class="modal-body" id="dict-dialog-body"></div>
+    </div>
+  </dialog>
+
+  <!-- Image Lightbox Dialog -->
+  <dialog id="lightbox-dialog" class="modal-dialog modal-lightbox">
+    <div class="lightbox-wrap">
+      <button type="button" class="btn-close lightbox-close" data-close-dialog>&times;</button>
+      <img id="lightbox-img" src="" alt="" />
+      <p id="lightbox-cap" class="lightbox-cap"></p>
+    </div>
+  </dialog>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

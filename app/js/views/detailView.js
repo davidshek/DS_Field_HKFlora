@@ -1,0 +1,1293 @@
+/**
+ * View 3: Bilingual Side-by-Side Detail View (Family / Genus / Species) — v3.0.0
+ * Phase 3 Upgraded:
+ * - Item #2: Every section (Quick-ID, Photo Checklist, Organ Cards, Illustration, Sightings, Keys, Children)
+ *            is collapsible/expandable with persisted preferences + 1-tap "全部收合 / 全部展開"!
+ * - Item #3: Mobile HK Herbarium illustration fix (no lazy-load, no-referrer, www fallback retry + friendly offline/retry card).
+ * - Item #4: Verified CUHK & native HKCWW authority links (zero 404s).
+ * - Item #6: Reference/科屬口訣.txt merged verbatim (classic 1-line verses + expandable Feature Poems with transparent source tags).
+ * - Item #8: Dual-system FOHK (Old) vs International APG IV / PPG I family comparison box on every Species/Genus/Family page.
+ */
+import {
+  buildExternalLinks,
+  esc,
+  explainLatinName,
+  fmtZh,
+  getEffectivePhotoRecord,
+  getFamilyDetail,
+  getFamilyGuides,
+  getGenusDetail,
+  getLatinDict,
+  getSightingsForTaxon,
+  getSpeciesDetail,
+  getTaxonNote,
+  getTaxonTags,
+  isBookmarked,
+  isInCompare,
+  isSectionCollapsed,
+  isSeen,
+  isVaultUnlocked,
+  PHOTO_SHOTS,
+  saveLocal,
+  saveTaxonNote,
+  setManySectionsCollapsed,
+  showToast,
+  state,
+  taxonDisplayZh,
+  toggleBookmark,
+  toggleCompare,
+  togglePhotoShot,
+  togglePhotoTrait,
+  toggleSectionCollapsed,
+  toggleSeen,
+} from '../store.js';
+import { navigate, taxonUrl } from '../router.js';
+import { QUICK_ID_SCHEMA } from '../compareModal.js';
+import { openLightbox, openSightingModal } from './notebookView.js';
+import { openTagModal } from '../tagModal.js';
+import { LATIN_SOURCE_META, openDictModal } from '../dictModal.js';
+
+const ORGAN_META = [
+  { id: 'habit', zh: '習性與整體', en: 'Habit' },
+  { id: 'stem', zh: '莖與枝幹', en: 'Stem & Branches' },
+  { id: 'leaf', zh: '葉', en: 'Leaf' },
+  { id: 'flower', zh: '花序與花', en: 'Inflorescence & Flower' },
+  { id: 'fruit', zh: '果實與種子', en: 'Fruit & Seed' },
+];
+
+const FERN_ORGAN_META = [
+  { id: 'habit', zh: '習性與植株', en: 'Habit' },
+  { id: 'stem', zh: '根狀莖與莖', en: 'Rhizome & Stem' },
+  { id: 'leaf', zh: '葉柄、葉片與葉脈', en: 'Frond, Stipe & Veins' },
+  { id: 'flower', zh: '能育葉與孢子葉', en: 'Fertile Frond' },
+  { id: 'fruit', zh: '孢子囊群、囊群蓋與孢子', en: 'Sori, Indusia & Spores' },
+];
+
+const PROFILE_LABELS = {
+  growthForm: '常見習性 Growth Form',
+  leafArrangement: '葉序 Leaf Arrangement',
+  leafType: '葉型 Leaf Type',
+  leafMargin: '葉緣 Leaf Margin',
+  leafTexture: '葉質 Leaf Texture',
+  leafIndumentum: '葉部毛被 Indumentum',
+  plantSex: '植物性別 Plant Sex',
+  inflType: '常見花序 Inflorescence',
+  flowerColor: '常見花色 Flower Color',
+  fruitType: '果實類型 Fruit Type',
+  fruitColor: '常見果色 Fruit Color',
+};
+
+function renderCollapseChevron(isCollapsed) {
+  return `<span class="collapse-chevron" aria-hidden="true">${isCollapsed ? '▸ 展開' : '▾ 收合'}</span>`;
+}
+
+export async function renderDetailView(root, rank, id, params) {
+  root.innerHTML = `<div class="loading-screen"><div class="spinner"></div><p>載入植物雙語詳情…</p></div>`;
+
+  let detail = null;
+  let guideData = null;
+  if (rank === 'family') {
+    const [d, guides] = await Promise.all([getFamilyDetail(id), getFamilyGuides()]);
+    detail = d;
+    guideData = guides?.families?.[id] || null;
+  } else if (rank === 'genus') {
+    const [d, guides] = await Promise.all([getGenusDetail(id), getFamilyGuides()]);
+    detail = d;
+    guideData = guides?.genera?.[id] || null;
+  } else {
+    detail = await getSpeciesDetail(id);
+  }
+
+  if (!detail) {
+    root.innerHTML = `<div class="empty-state">搵唔到呢個分類項目（${esc(id)}）。<br/><br/><a href="#/browse" class="btn btn-primary">返回香港分類</a></div>`;
+    return;
+  }
+
+  const focusTraitId = params?.get('hl') || '';
+  const zhTitle = taxonDisplayZh(detail);
+  const fam = rank === 'family' ? null : state.famById.get(detail.familyId);
+  const gen = rank === 'species' ? state.genById.get(detail.genusId) : null;
+  const bookmarked = isBookmarked(rank, id);
+  const seen = rank === 'species' ? isSeen(id) : false;
+  const inCmp = rank === 'species' ? isInCompare(id) : false;
+  const extLinks = buildExternalLinks(rank, detail);
+  const sightings = getSightingsForTaxon(id);
+  const savedNote = getTaxonNote(rank, id);
+  const taxonTags = getTaxonTags(rank, id);
+  const photoRec = getEffectivePhotoRecord(rank, id);
+
+  const prefs = state.prefs;
+  const isKfbg = detail.zhSrc === 'kfbg' || detail.src === 'kfbg';
+  const isFernTaxon = !!(detail.isFern || isKfbg);
+  const organList = isFernTaxon ? FERN_ORGAN_META : ORGAN_META;
+  const zhSourceTitle = isKfbg ? '香港植物誌・蕨類植物門 (KFBG 2003)' : '深圳植物誌 (ZH)';
+
+  const fohkOrgans = detail.fohk?.organs || {};
+  const foszOrgans = detail.fosz?.organs || {};
+  const fohkFull = organList.map((o) => fohkOrgans[o.id]).filter(Boolean).join(' ');
+  const foszFull = organList.map((o) => foszOrgans[o.id]).filter(Boolean).join('');
+  // For KFBG Hong Kong Chinese-only ferns (no FOHK EN text), render a clean full-width HK Chinese layout!
+  const effectiveLayout = (isKfbg && !fohkFull) ? 'zh' : prefs.compareLayout;
+  const colsCls = `compare-cols${prefs.swapCols ? ' swapped' : ''} mode-${effectiveLayout}`;
+
+  const matchedTraits = (detail.traits || []).map((tid) => state.traitById.get(tid)).filter(Boolean);
+  const hlEnTerms = buildHighlightRegexes(matchedTraits, 'en', focusTraitId);
+  const hlZhTerms = buildHighlightRegexes(matchedTraits, 'zh', focusTraitId);
+
+  // Track all collapsible section keys rendered on this page (for "全部收合 / 全部展開")
+  const pageSectionKeys = [];
+  const regKey = (k) => {
+    if (!pageSectionKeys.includes(k)) pageSectionKeys.push(k);
+    return k;
+  };
+
+  let compareHtml = '';
+  if (prefs.compareMode === 'organ' && (fohkFull || foszFull)) {
+    compareHtml = organList.map((o) => {
+      const enRaw = fohkOrgans[o.id] || '';
+      const zhRaw = foszOrgans[o.id] || '';
+      if (!enRaw && !zhRaw) return '';
+      const organTraits = matchedTraits.filter((t) => t.organ === o.id);
+      const cKey = regKey(`organ_${o.id}`);
+      const collapsed = isSectionCollapsed(cKey);
+      return `
+        <section class="organ-compare-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+          <div class="organ-compare-head collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}">
+            <span class="organ-compare-title">
+              ${esc(o.zh)} <span style="font-weight:500; opacity:0.75;">${esc(o.en)}</span>
+            </span>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-left:auto;">
+              <div class="pill-bar" style="gap:4px;">
+                ${organTraits.slice(0, 6).map((t) => `<a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=${o.id}" class="badge badge-both" data-no-toggle title="按此查其他具備「${esc(t.zh)}」的香港植物">${esc(t.zh)}</a>`).join('')}
+              </div>
+              ${renderCollapseChevron(collapsed)}
+            </div>
+          </div>
+          <div class="collapsible-body">
+            <div class="${colsCls}">
+              <div class="compare-col col-en">
+                <div class="col-lang-tag">Flora of Hong Kong (EN)</div>
+                <div>${enRaw ? highlightText(enRaw, hlEnTerms, prefs.highlightTraits) : (fohkFull ? '<span class="missing-col">此部位未單獨描述（詳見其他部位或完整原文）</span>' : renderMissingHint('EN', extLinks))}</div>
+              </div>
+              <div class="compare-col col-zh">
+                <div class="col-lang-tag">${esc(zhSourceTitle)}</div>
+                <div>${zhRaw ? highlightText(fmtZh(zhRaw), hlZhTerms, prefs.highlightTraits) : (foszFull ? '<span class="missing-col">此部位未單獨描述（詳見其他部位或完整原文）</span>' : renderMissingHint('ZH', extLinks))}</div>
+              </div>
+            </div>
+          </div>
+        </section>`;
+    }).join('');
+  } else {
+    const cKey = regKey('organ_full');
+    const collapsed = isSectionCollapsed(cKey);
+    compareHtml = `
+      <section class="organ-compare-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="organ-compare-head collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}">
+          <span class="organ-compare-title">${isKfbg && !fohkFull ? '完整形態描述（香港植物誌・蕨類植物門）' : '完整形態描述（左右對照）'}</span>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body">
+          <div class="${colsCls}">
+            <div class="compare-col col-en">
+              <div class="col-lang-tag">Flora of Hong Kong (EN)</div>
+              <div>${fohkFull ? highlightText(fohkFull, hlEnTerms, prefs.highlightTraits) : renderMissingHint('EN', extLinks)}</div>
+            </div>
+            <div class="compare-col col-zh">
+              <div class="col-lang-tag">${esc(zhSourceTitle)}</div>
+              <div>${foszFull ? highlightText(fmtZh(foszFull), hlZhTerms, prefs.highlightTraits) : renderMissingHint('ZH', extLinks)}</div>
+            </div>
+          </div>
+        </div>
+      </section>`;
+  }
+
+  const extraRows = [
+    { key: 'extra_loc', title: '產地與分佈 Locality & Distribution', en: [detail.fohk?.loc, detail.fohk?.dist].filter(Boolean).join('\n'), zh: [detail.fosz?.loc, detail.fosz?.dist].filter(Boolean).join('\n') },
+    { key: 'extra_eco', title: '生境、用途與備註 Ecology & Uses', en: [detail.fohk?.eco, detail.fohk?.uses, detail.fohk?.notes].filter(Boolean).join('\n'), zh: [detail.fosz?.eco, detail.fosz?.uses, detail.fosz?.notes].filter(Boolean).join('\n') },
+  ].filter((r) => r.en || r.zh);
+
+  const extraHtml = extraRows.map((r) => {
+    const cKey = regKey(r.key);
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="organ-compare-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="organ-compare-head collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}">
+          <span class="organ-compare-title">${esc(r.title)}</span>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body">
+          <div class="${colsCls}">
+            <div class="compare-col col-en">${r.en ? esc(r.en).replace(/\n/g, '<br/>') : '<span class="missing-col">—</span>'}</div>
+            <div class="compare-col col-zh">${r.zh ? esc(fmtZh(r.zh)).replace(/\n/g, '<br/>') : '<span class="missing-col">—</span>'}</div>
+          </div>
+        </div>
+      </section>`;
+  }).join('');
+
+  const guideHtml = (rank === 'family' || rank === 'genus')
+    ? renderTaxonFieldGuideCard(rank, detail, guideData, regKey)
+    : renderSpeciesQuickIdCard(detail, photoRec, regKey);
+  const vaultOpen = isVaultUnlocked();
+  const etymSci = (detail.sciShort || detail.sci || '').trim();
+  const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, regKey) : '';
+  const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
+  const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
+  const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
+  const keysHtml = (detail.keyEn?.length || detail.keyZh?.length) ? renderKeysPanel(detail, rank, id, regKey) : '';
+  const childrenHtml = renderChildrenList(rank, detail, regKey);
+
+  const indTraits = matchedTraits.filter((t) => t.organ === 'indumentum');
+  const fernTraits = matchedTraits.filter((t) => t.organ === 'fern');
+  const allCollapsed = pageSectionKeys.length > 0 && pageSectionKeys.every((k) => isSectionCollapsed(k));
+
+  root.innerHTML = `
+    <nav class="breadcrumb" aria-label="分類階層">
+      <a href="#/browse">香港植物</a>
+      ${fam ? `<span>›</span><a href="${taxonUrl('family', fam.id)}">${esc(taxonDisplayZh(fam) || fam.sci)} (${esc(fam.sci)})</a>` : ''}
+      ${gen ? `<span>›</span><a href="${taxonUrl('genus', gen.id)}">${esc(taxonDisplayZh(gen) || gen.sci)} (<span class="sci-name">${esc(gen.sci)}</span>)</a>` : ''}
+      <span>›</span><strong>${esc(zhTitle || detail.sci)}</strong>
+    </nav>
+
+    <header class="detail-header">
+      <div class="detail-title-row">
+        <div>
+          <h1 class="detail-zh">${esc(zhTitle || detail.sci)}</h1>
+          <div class="detail-sci">${esc(detail.sci)}</div>
+          ${detail.en ? `<div class="detail-en">${esc(detail.en)}</div>` : ''}
+          ${detail.zhSZ && fmtZh(detail.zhSZ) !== detail.zhHK && detail.zhHK ? `<div class="detail-en">深圳植物誌名稱：${esc(fmtZh(detail.zhSZ))}</div>` : ''}
+        </div>
+        <div class="detail-actions">
+          <button type="button" id="btn-bm" class="btn ${bookmarked ? 'btn-ochre' : ''}">${bookmarked ? '★ 已收藏' : '☆ 收藏'}</button>
+          <button type="button" id="btn-tags" class="btn ${taxonTags.length ? 'btn-soft' : ''}">🏷️ 標籤${taxonTags.length ? ` (${taxonTags.length})` : ''}</button>
+          ${rank === 'species' ? `<button type="button" id="btn-seen" class="btn ${seen ? 'btn-primary' : ''}">${seen ? '✓ 已見過' : '○ 見過'}</button>` : ''}
+          ${rank === 'species' ? `<button type="button" id="btn-cmp" class="btn ${inCmp ? 'btn-ochre' : 'btn-soft'}">${inCmp ? '✓ 已在對比' : '⚖️ 加入對比'}</button>` : ''}
+          ${(rank === 'family' || rank === 'genus') ? `<a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-soft">🔑 開啟檢索表</a>` : ''}
+          <button type="button" id="btn-add-sighting" class="btn btn-soft">📍 位置與相片 (${sightings.length})</button>
+        </div>
+      </div>
+
+      <!-- NEW Phase 3 Item #8: Dual-System Taxonomy Bar (FOHK vs International APG IV / PPG I) -->
+      ${renderApgSystemBox(rank, detail, fam)}
+
+      <div class="detail-meta-strip">
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        ${detail.plantType ? `<span class="badge badge-sz">${esc(detail.plantType)}</span>` : ''}
+        ${detail.native === '原生' ? `<span class="badge badge-native">香港原生</span>` : detail.native ? `<span class="badge badge-exotic">${esc(detail.native)}</span>` : ''}
+        ${detail.cap96 ? `<span class="badge badge-protected">⚖️ Cap 96 保護植物</span>` : ''}
+        ${detail.cap586 ? `<span class="badge badge-protected">⚖️ Cap 586 瀕危物種</span>` : ''}
+        ${detail.flText ? `<span class="badge badge-both">🌸 花期：${esc(detail.flText)}</span>` : ''}
+        ${detail.frText ? `<span class="badge badge-sz">🍒 果期：${esc(detail.frText)}</span>` : ''}
+        ${photoRec.hasAny ? `<span class="badge badge-native">📷 已影 ${photoRec.shots.length}/${PHOTO_SHOTS.length} 部位</span>` : ''}
+        ${taxonTags.map((t) => `<a href="#/browse?tag=${encodeURIComponent(t)}" class="user-tag-chip" title="按此查看全部具 #${esc(t)} 標籤的植物">#${esc(t)}</a>`).join('')}
+        ${indTraits.map((t) => `<a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=indumentum" class="badge badge-direct">毛被：${esc(t.zh)}</a>`).join('')}
+        ${fernTraits.slice(0, 8).map((t) => `<a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=fern" class="badge badge-fern" title="按此篩選其他具備「${esc(t.zh)}」的香港蕨類">🌿 ${esc(t.zh)}</a>`).join('')}
+      </div>
+
+      <!-- 4 Verified Authoritative Reference Quick-Links -->
+      <div class="ext-links-bar">
+        <span style="font-weight:700; color:var(--ink-2);">🌐 權威資料補充（有網時直達）：</span>
+        ${extLinks.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" class="ext-link-btn ${l.verified ? 'verified' : ''}">${esc(l.label)} ↗</a>`).join('')}
+      </div>
+    </header>
+
+    <!-- Collapsible Page Control Strip -->
+    <div style="display:flex; justify-content:flex-end; align-items:center; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+      <span style="font-size:0.78rem; color:var(--ink-3); margin-right:auto;">💡 點擊任何區塊標題列即可單獨收合／恢復原狀</span>
+      <button type="button" id="btn-toggle-all-secs" class="btn btn-sm btn-soft">
+        ${allCollapsed ? '📂 一鍵全部展開' : '📁 一鍵全部收合'}
+      </button>
+    </div>
+
+    ${guideHtml}
+    ${etymHtml}
+    ${photoHtml}
+
+    <!-- Reading & Comparison Toolbar -->
+    <div class="reading-toolbar">
+      <div class="segmented" id="mode-seg">
+        <button type="button" data-cmode="organ" class="${prefs.compareMode === 'organ' ? 'active' : ''}">器官對齊對照</button>
+        <button type="button" data-cmode="full" class="${prefs.compareMode === 'full' ? 'active' : ''}">完整原文對照</button>
+      </div>
+      <div class="segmented" id="layout-seg">
+        <button type="button" data-clayout="side" class="${prefs.compareLayout === 'side' ? 'active' : ''}">左右雙欄</button>
+        <button type="button" data-clayout="stack" class="${prefs.compareLayout === 'stack' ? 'active' : ''}">上下對照</button>
+        <button type="button" data-clayout="en" class="${prefs.compareLayout === 'en' ? 'active' : ''}">僅英文</button>
+        <button type="button" data-clayout="zh" class="${prefs.compareLayout === 'zh' ? 'active' : ''}">僅中文</button>
+      </div>
+      <div class="pill-bar" style="gap:6px;">
+        ${vaultOpen ? `<button type="button" id="btn-tap-dict" class="btn btn-sm ${prefs.tapDict ? 'btn-primary' : 'btn-soft'}" title="開啟後喺英文描述單點任何英文字即可查植物詞典（平時亦可雙擊英文字直接查）">📖 點詞查字典${prefs.tapDict ? '：開' : ''}</button>` : ''}
+        <button type="button" id="btn-hl-toggle" class="btn btn-sm ${prefs.highlightTraits ? 'btn-soft' : ''}">高亮特徵詞</button>
+        <button type="button" id="btn-swap-cols" class="btn btn-sm">⇄ 左右對調</button>
+      </div>
+    </div>
+
+    <div class="bilingual-wrap ${(vaultOpen && prefs.tapDict) ? 'tap-dict-active' : ''}">
+      ${compareHtml}
+      ${extraHtml}
+    </div>
+
+    <!-- Collapsible Nomenclature & Synonyms -->
+    ${(detail.fohk?.nom || detail.fosz?.nom || detail.synonyms?.length) ? `
+      <details class="card" style="margin-bottom:14px;">
+        <summary style="cursor:pointer; font-weight:700; color:var(--primary);">異名與原始文獻引用（Nomenclature & Synonyms）</summary>
+        <div class="${colsCls}" style="margin-top:10px; border-top:1px solid var(--border);">
+          <div class="compare-col col-en" style="font-size:0.84rem;">${detail.fohk?.nom ? esc(detail.fohk.nom).replace(/\n/g, '<br/>') : '—'}</div>
+          <div class="compare-col col-zh" style="font-size:0.84rem;">${detail.fosz?.nom ? esc(fmtZh(detail.fosz.nom)).replace(/\n/g, '<br/>') : '—'}</div>
+        </div>
+      </details>` : ''}
+
+    ${illusHtml}
+    ${sightingsHtml}
+    ${keysHtml}
+    ${childrenHtml}
+  `;
+
+  // Bind section collapse / expand toggles (Item #2)
+  root.querySelectorAll('[data-toggle-sec]').forEach((head) => {
+    const doToggle = (e) => {
+      if (e.target.closest('a, button, input, select, [data-no-toggle]')) return;
+      const key = head.dataset.toggleSec;
+      const nowCollapsed = toggleSectionCollapsed(key);
+      const sec = head.closest('.collapsible-sec');
+      if (sec) {
+        sec.classList.toggle('is-collapsed', nowCollapsed);
+        head.setAttribute('aria-expanded', String(!nowCollapsed));
+        const chev = head.querySelector('.collapse-chevron');
+        if (chev) chev.textContent = nowCollapsed ? '▸ 展開' : '▾ 收合';
+      }
+      // Update top toggle-all label
+      const allBtn = root.querySelector('#btn-toggle-all-secs');
+      if (allBtn) {
+        const allC = pageSectionKeys.every((k) => isSectionCollapsed(k));
+        allBtn.textContent = allC ? '📂 一鍵全部展開' : '📁 一鍵全部收合';
+      }
+    };
+    head.addEventListener('click', doToggle);
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        doToggle(e);
+      }
+    });
+  });
+
+  root.querySelector('#btn-toggle-all-secs')?.addEventListener('click', () => {
+    const currentlyAllCollapsed = pageSectionKeys.every((k) => isSectionCollapsed(k));
+    setManySectionsCollapsed(pageSectionKeys, !currentlyAllCollapsed);
+    renderDetailView(root, rank, id, params);
+  });
+
+  // Bind main actions
+  root.querySelector('#btn-bm').addEventListener('click', () => {
+    toggleBookmark(rank, id);
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-tags')?.addEventListener('click', () => {
+    openTagModal(rank, id, () => renderDetailView(root, rank, id, params));
+  });
+  root.querySelector('#btn-seen')?.addEventListener('click', () => {
+    toggleSeen(id);
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-cmp')?.addEventListener('click', () => {
+    toggleCompare(id);
+    renderDetailView(root, rank, id, params);
+  });
+
+  // Family/Genus Field Guide Tab Switcher
+  root.querySelector('#fg-tab-seg')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-fgtab]');
+    if (!b) return;
+    prefs.familyCardTab = b.dataset.fgtab;
+    saveLocal();
+    renderDetailView(root, rank, id, params);
+  });
+
+  // Per-trait 📷 photo checkmark inside Species Quick-ID Card
+  root.querySelectorAll('[data-qtrait]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const added = togglePhotoTrait(rank, id, b.dataset.qtrait);
+      showToast(added ? `📷 已標記已影：${b.dataset.qtrait}` : `已取消標記：${b.dataset.qtrait}`, 1500);
+      renderDetailView(root, rank, id, params);
+    });
+  });
+
+  // 7-angle 📷 Photo Shot Checklist buttons
+  root.querySelectorAll('[data-pshot]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const sk = b.dataset.pshot;
+      const obj = PHOTO_SHOTS.find((x) => x.key === sk);
+      const added = togglePhotoShot(rank, id, sk);
+      showToast(added ? `📷 已打卡拍攝：${obj?.zh || sk}` : `已取消拍攝打卡：${obj?.zh || sk}`, 1500);
+      renderDetailView(root, rank, id, params);
+    });
+  });
+
+  const openNewSighting = (presetShots = []) => {
+    openSightingModal(
+      {
+        taxonId: id,
+        rank,
+        sci: detail.sciShort || detail.sci,
+        zh: zhTitle,
+        shots: presetShots,
+      },
+      () => renderDetailView(root, rank, id, params)
+    );
+  };
+  root.querySelector('#btn-add-sighting').addEventListener('click', () => openNewSighting());
+  root.querySelector('#btn-add-sighting-2')?.addEventListener('click', () => openNewSighting());
+  root.querySelector('#btn-photo-upload-missing')?.addEventListener('click', () => {
+    const miss = photoRec.missingShots.map((m) => m.key);
+    openNewSighting(miss.slice(0, 3));
+  });
+
+  root.querySelectorAll('[data-edit-sighting]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const rec = state.sightings.find((x) => x.id === b.dataset.editSighting);
+      if (rec) openSightingModal(rec, () => renderDetailView(root, rank, id, params));
+    });
+  });
+
+  root.querySelector('#mode-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cmode]');
+    if (!b) return;
+    prefs.compareMode = b.dataset.cmode;
+    saveLocal();
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#layout-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-clayout]');
+    if (!b) return;
+    prefs.compareLayout = b.dataset.clayout;
+    saveLocal();
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-tap-dict')?.addEventListener('click', () => {
+    prefs.tapDict = !prefs.tapDict;
+    saveLocal();
+    showToast(prefs.tapDict ? '📖 已開啟點詞查字典：點擊英文描述任何生字即可即時查閱！' : '已關閉單點查詞（仍可雙擊英文詞查字典）', 2200);
+    renderDetailView(root, rank, id, params);
+  });
+
+  // Extract clicked English botanical word under pointer (works on desktop & mobile!)
+  const extractWordAtEvent = (ev) => {
+    const rawSel = (window.getSelection?.()?.toString?.() || '').trim();
+    const cleanedSel = rawSel.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+    if (cleanedSel && /^[A-Za-z][A-Za-z\-]{1,35}$/.test(cleanedSel)) return cleanedSel;
+
+    let node = null;
+    let offset = 0;
+    if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(ev.clientX, ev.clientY);
+      if (pos) { node = pos.offsetNode; offset = pos.offset; }
+    } else if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+      if (range) { node = range.startContainer; offset = range.startOffset; }
+    }
+    if (node && node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent || '';
+      let s = offset;
+      let e = offset;
+      while (s > 0 && /[A-Za-z\-]/.test(text[s - 1])) s--;
+      while (e < text.length && /[A-Za-z\-]/.test(text[e])) e++;
+      const word = text.slice(s, e).replace(/^-+|-+$/g, '');
+      if (word.length >= 2) return word;
+    }
+    // Fallback when clicking directly on a highlighted <mark> token
+    const markEl = ev.target?.closest?.('mark.hl');
+    if (markEl) {
+      const mw = (markEl.textContent || '').trim().split(/\s+/)[0].replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+      if (mw.length >= 2) return mw;
+    }
+    return '';
+  };
+
+  if (vaultOpen) {
+    root.querySelectorAll('.col-en').forEach((col) => {
+      // Always support double-click on any English word to open botanical dictionary
+      col.addEventListener('dblclick', (ev) => {
+        if (ev.target.closest('a, button')) return;
+        const w = extractWordAtEvent(ev);
+        if (w) openDictModal(w);
+      });
+      // Single-tap lookup when 📖 點詞查字典 mode is active (ideal on mobile!)
+      if (prefs.tapDict) {
+        col.addEventListener('click', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) {
+            ev.stopPropagation();
+            openDictModal(w);
+          }
+        });
+      }
+    });
+  }
+
+  root.querySelector('#btn-hl-toggle').addEventListener('click', () => {
+    prefs.highlightTraits = !prefs.highlightTraits;
+    saveLocal();
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-swap-cols').addEventListener('click', () => {
+    prefs.swapCols = !prefs.swapCols;
+    saveLocal();
+    renderDetailView(root, rank, id, params);
+  });
+
+  root.querySelectorAll('mark.hl[data-tid]').forEach((m) => {
+    m.addEventListener('click', (ev) => {
+      // When 📖 點詞查字典 is ON inside English column, open dictionary instead of leaving page!
+      if (vaultOpen && prefs.tapDict && m.closest('.col-en')) {
+        ev.stopPropagation();
+        const mw = (m.textContent || '').trim().split(/\s+/)[0].replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+        if (mw.length >= 2) {
+          openDictModal(mw);
+          return;
+        }
+      }
+      const t = state.traitById.get(m.dataset.tid);
+      if (t) navigate(`#/traits?sel=${encodeURIComponent(t.id)}&organ=${t.organ}`);
+    });
+  });
+
+  // Hydrate Latin Etymology & Flower Lore section (sync if cached, async lazy-load on first visit)
+  const bindEtymClicks = (container) => {
+    container?.querySelectorAll('[data-latin-lookup]').forEach((el) => {
+      el.addEventListener('click', () => {
+        openDictModal(el.dataset.latinLookup, { mode: 'latin' });
+      });
+    });
+  };
+  const etymContainer = root.querySelector('#etymology-body');
+  if (etymContainer) {
+    if (state.latinDict) {
+      bindEtymClicks(etymContainer);
+    } else {
+      getLatinDict()
+        .then(() => {
+          // Guard against user having navigated to another page while loading
+          if (!etymContainer.isConnected) return;
+          etymContainer.innerHTML = renderLatinEtymologyInner(rank, etymSci);
+          bindEtymClicks(etymContainer);
+        })
+        .catch(() => {
+          if (!etymContainer.isConnected) return;
+          etymContainer.innerHTML = `<div style="font-size:0.84rem; color:var(--ink-3);">暫時未能載入拉丁學名詞源庫，請檢查網絡或到「野外紀錄 → 備份與離線包」更新離線資料。</div>`;
+        });
+    }
+  }
+
+  const noteEl = root.querySelector('#quick-study-note');
+  if (noteEl) {
+    let noteTimer = null;
+    noteEl.addEventListener('input', () => {
+      clearTimeout(noteTimer);
+      noteTimer = setTimeout(() => {
+        saveTaxonNote(rank, id, noteEl.value);
+        showToast('筆記已儲存', 1200);
+      }, 550);
+    });
+  }
+
+  // Mobile-resilient HK Herbarium Illustration loading (Item #3)
+  const imgEl = root.querySelector('#illus-img');
+  const fallbackEl = root.querySelector('#illus-fallback');
+  if (imgEl) {
+    imgEl.addEventListener('load', () => {
+      imgEl.style.display = 'block';
+      if (fallbackEl) fallbackEl.style.display = 'none';
+    });
+    imgEl.addEventListener('error', () => {
+      // Try alternate www.herbarium.gov.hk host once before showing friendly retry card
+      if (!imgEl.dataset.retried && imgEl.src.includes('://herbarium.gov.hk/')) {
+        imgEl.dataset.retried = '1';
+        imgEl.src = imgEl.src.replace('://herbarium.gov.hk/', '://www.herbarium.gov.hk/');
+        return;
+      }
+      imgEl.style.display = 'none';
+      if (fallbackEl) fallbackEl.style.display = 'flex';
+    });
+    imgEl.addEventListener('click', () => openLightbox(imgEl.src, `${zhTitle} ${detail.sci}`));
+  }
+  root.querySelector('#btn-retry-illus')?.addEventListener('click', () => {
+    if (!imgEl || !detail.illus) return;
+    delete imgEl.dataset.retried;
+    imgEl.style.display = 'block';
+    if (fallbackEl) fallbackEl.style.display = 'none';
+    const sep = detail.illus.includes('?') ? '&' : '?';
+    imgEl.src = `${detail.illus}${sep}_r=${Date.now()}`;
+  });
+
+  root.querySelectorAll('[data-lightbox-src]').forEach((img) => {
+    img.addEventListener('click', () => openLightbox(img.dataset.lightboxSrc, img.dataset.lightboxCap));
+  });
+
+  bindKeyEvents(root);
+
+  root.querySelectorAll('[data-open]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      navigate(el.dataset.open);
+    });
+  });
+  root.querySelectorAll('[data-child-cmp]').forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleCompare(b.dataset.childCmp);
+      renderDetailView(root, rank, id, params);
+    });
+  });
+}
+
+// ---------------- Phase 3 Item #8: Dual-System Family Comparison Bar ----------------
+function renderApgSystemBox(rank, detail, fam) {
+  if (rank === 'species' || rank === 'genus') {
+    if (!fam && !detail.apgFam) return '';
+    const fohkZh = fam ? (taxonDisplayZh(fam) || fam.sci) : '—';
+    const fohkSci = fam ? fam.sci : '';
+    const apgSci = detail.apgFam || fohkSci;
+    const apgZh = detail.apgFamZh || fohkZh;
+    const sysLbl = detail.apgSys || 'APG IV';
+    const changed = !!detail.apgChanged;
+
+    return `
+      <div class="apg-dual-box ${changed ? 'changed' : ''}">
+        <div class="apg-dual-col">
+          <span class="apg-sys-tag">香港植物誌分科 (FOHK)</span>
+          <div>
+            ${fam
+              ? `<a href="${taxonUrl('family', fam.id)}" style="font-weight:800;">${esc(fohkZh)}</a> <span class="sci-name" style="color:var(--primary); font-size:0.86rem;">${esc(fohkSci)}</span>`
+              : `<span>—</span>`}
+          </div>
+        </div>
+        <div class="apg-dual-arrow" aria-hidden="true">${changed ? '🔄' : '＝'}</div>
+        <div class="apg-dual-col">
+          <span class="apg-sys-tag">國際標準分科 (${esc(sysLbl)})</span>
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+            ${apgSci
+              ? `<a href="#/browse?apg=${encodeURIComponent(apgSci)}" style="font-weight:800;">${esc(apgZh)}</a> <span class="sci-name" style="color:var(--primary); font-size:0.86rem;">${esc(apgSci)}</span>`
+              : `<span>待查證</span>`}
+            ${changed
+              ? `<span class="badge badge-protected">系統分科有變動</span>`
+              : `<span class="badge badge-native">兩系統一致</span>`}
+          </div>
+        </div>
+        <a href="#/browse?rank=apg4" class="btn btn-sm" style="margin-left:auto;">📊 完整對比表</a>
+      </div>
+    `;
+  }
+
+  // Family page
+  if (rank === 'family' && detail.apgTargets?.length) {
+    const sysLbl = detail.apgSys || 'APG IV';
+    const changed = detail.apgStatus && detail.apgStatus !== 'same';
+    return `
+      <div class="apg-dual-box ${changed ? 'changed' : ''}">
+        <div class="apg-dual-col">
+          <span class="apg-sys-tag">香港植物誌分科 (FOHK)</span>
+          <div><strong>${esc(taxonDisplayZh(detail) || detail.sci)}</strong> <span class="sci-name" style="color:var(--primary);">${esc(detail.sci)}</span></div>
+        </div>
+        <div class="apg-dual-arrow" aria-hidden="true">${changed ? '🔄' : '＝'}</div>
+        <div class="apg-dual-col" style="flex:2;">
+          <span class="apg-sys-tag">國際標準對應 (${esc(sysLbl)})</span>
+          <div class="pill-bar" style="gap:5px;">
+            ${detail.apgTargets.map((t) => `
+              <a href="#/browse?apg=${encodeURIComponent(t.apgSci)}" class="example-chip">
+                <strong>${esc(t.apgZh)}</strong> <span class="sci-name">${esc(t.apgSci)}</span> (${t.speciesCount}種)
+              </a>`).join('')}
+            ${changed
+              ? `<span class="badge badge-protected">${detail.apgStatus === 'split' ? '依屬拆分' : '整科併入／更名'}</span>`
+              : `<span class="badge badge-native">系統一致</span>`}
+          </div>
+        </div>
+        <a href="#/browse?rank=apg4" class="btn btn-sm" style="margin-left:auto;">📊 完整對比表</a>
+      </div>
+    `;
+  }
+  return '';
+}
+
+// ---------------- Family / Genus Switchable Field Guide Card (with Reference/科屬口訣.txt!) ----------------
+function renderTaxonFieldGuideCard(rank, detail, guide, regKey) {
+  if (!guide) return '';
+  const hasCurated = !!(guide.classicVerse || guide.poem?.length || guide.tagZh);
+  const tab = hasCurated ? (state.prefs.familyCardTab || 'mnemonic') : 'auto';
+  const rankLbl = rank === 'family' ? '科' : '屬';
+  const prof = guide.profile || {};
+  const sumEntries = Object.entries(prof.summary || {});
+
+  const childSpIds = rank === 'family'
+    ? state.species.filter((s) => s.hk && s.fid === detail.id).map((s) => s.id)
+    : state.species.filter((s) => s.hk && s.gid === detail.id).map((s) => s.id);
+  const photoDoneCount = childSpIds.filter((sid) => getEffectivePhotoRecord('species', sid).hasAny).length;
+
+  const cKey = regKey('sec_guide');
+  const collapsed = isSectionCollapsed(cKey);
+
+  return `
+    <section class="field-guide-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="field-guide-head collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}">
+        <div>
+          <h2 style="margin:0; font-size:1.06rem; color:var(--primary);">🧭 本${rankLbl}野外一般特徵與口訣</h2>
+          <span style="font-size:0.78rem; color:var(--ink-3);">香港收錄 ${childSpIds.length} 種 · 📷 已攝影紀錄 ${photoDoneCount} 種</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto;">
+          ${hasCurated ? `
+            <div class="segmented" id="fg-tab-seg" data-no-toggle>
+              <button type="button" data-fgtab="mnemonic" class="${tab === 'mnemonic' ? 'active' : ''}">📜 口訣、特徵歌與分辨要點</button>
+              <button type="button" data-fgtab="auto" class="${tab === 'auto' ? 'active' : ''}">📊 原誌形態自動歸納</button>
+            </div>` : `<span class="badge badge-both">📊 由全港原誌自動歸納</span>`}
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body">
+        ${tab === 'mnemonic' && hasCurated ? `
+          ${guide.classicVerse ? `
+            <div class="fg-classic-verse">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; margin-bottom:3px;">
+                <strong style="font-size:0.84rem; color:var(--ochre);">📜 經典一句分科口訣</strong>
+                <span class="badge badge-sz" style="font-size:0.7rem;">出處：${esc(guide.classicSource || '科屬口訣.txt')}</span>
+              </div>
+              <div style="font-size:1.05rem; font-weight:800; color:var(--ink); letter-spacing:0.03em;">「${esc(guide.classicVerse)}」</div>
+            </div>` : ''}
+
+          ${guide.poem?.length ? `
+            <details class="fg-poem-box" ${!guide.tagZh && !guide.keys?.length ? 'open' : ''}>
+              <summary style="cursor:pointer; font-weight:700; color:var(--primary); display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                <span>🎵 ${esc(guide.poemTitle || taxonDisplayZh(detail))} 特徵歌（${guide.poem.length} 句 · 點擊展開／收合）</span>
+                <span class="badge badge-sz" style="font-size:0.7rem;">出處：${esc(guide.poemSource || '科屬口訣.txt')}</span>
+              </summary>
+              <div class="fg-poem-lines">
+                ${guide.poem.map((ln) => `<div>${esc(ln)}</div>`).join('')}
+              </div>
+              ${guide.extraPoem?.length ? `
+                <div style="margin-top:10px; padding-top:8px; border-top:1px dashed var(--border);">
+                  <div style="font-weight:700; font-size:0.86rem; color:var(--primary); margin-bottom:4px;">附：${esc(guide.extraPoemTitle)} 特徵歌（FOHK 歸入本科）</div>
+                  <div class="fg-poem-lines">${guide.extraPoem.map((ln) => `<div>${esc(ln)}</div>`).join('')}</div>
+                </div>` : ''}
+            </details>` : ''}
+
+          ${guide.tagZh ? `
+            <div class="fg-tagline">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                <div style="font-weight:800; font-size:0.96rem; color:var(--primary);">💡 野外速認重點：${esc(guide.tagZh)}</div>
+                <span class="badge badge-sz" style="font-size:0.7rem;">核對原誌整理</span>
+              </div>
+              ${guide.tagEn ? `<div class="sci-name" style="font-size:0.83rem; color:var(--ink-2); margin-top:2px;">${esc(guide.tagEn)}</div>` : ''}
+            </div>` : ''}
+
+          ${guide.keys?.length ? `
+            <div class="fg-points">
+              ${guide.keys.map((k) => `
+                <div class="fg-point">
+                  <strong>${esc(k.title)}：</strong><span>${esc(k.desc)}</span>
+                </div>`).join('')}
+            </div>` : ''}
+
+          ${guide.lookalikes ? `
+            <div class="fg-lookalike">
+              <strong>⚖️ 易混淆${rankLbl}對比：</strong>${esc(guide.lookalikes)}
+            </div>` : ''}
+        ` : `
+          <div style="font-size:0.82rem; color:var(--ink-3); margin-bottom:10px;">
+            根據本${rankLbl}於香港收錄之 ${prof.speciesSampled || 0} 種植物原誌（FOHK × FOSZ）自動統計其最常見一般特徵：
+          </div>
+          ${sumEntries.length ? `
+            <div class="quick-id-grid">
+              ${sumEntries.map(([fk, arr]) => `
+                <div class="quick-id-box">
+                  <div class="quick-id-label">${esc(PROFILE_LABELS[fk] || fk)}</div>
+                  <div class="pill-bar" style="gap:5px;">
+                    ${arr.map((it) => `<span class="qid-pill">${esc(it.label)} <span style="opacity:0.7; font-size:0.74rem;">${it.pct}%</span></span>`).join('')}
+                  </div>
+                </div>`).join('')}
+            </div>` : `<p style="font-size:0.85rem; color:var(--ink-3); margin:0;">本${rankLbl}下暫無足夠形態統計，請參考下方中英原誌描述。</p>`}
+        `}
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- Species 5-Section Field Quick-ID Card (Collapsible!) ----------------
+function renderSpeciesQuickIdCard(detail, photoRec, regKey) {
+  const qid = detail.quickId || {};
+  const checkedTraits = new Set(photoRec.traits || []);
+
+  const sectionsHtml = QUICK_ID_SCHEMA.map((sec) => {
+    const rowsHtml = sec.rows.map((r) => {
+      const vals = qid[r.key] || [];
+      if (!vals.length) return '';
+      return `
+        <div class="qid-row">
+          <div class="qid-row-key">
+            <span>${esc(r.zh)}</span>
+            <span class="qid-row-en">${esc(r.en)}</span>
+          </div>
+          <div class="qid-row-vals">
+            ${vals.map((v) => {
+              const tKey = `${r.zh}：${v}`;
+              const isShot = checkedTraits.has(tKey);
+              return `
+                <button type="button" class="qid-pill qid-checkable ${isShot ? 'shot-done' : ''}"
+                  data-qtrait="${esc(tKey)}" title="${isShot ? '已影此特徵（按此取消）' : '按此標記已影到呢個特徵'}">
+                  <span>${isShot ? '✅' : '📷'}</span>
+                  <span>${esc(v)}</span>
+                </button>`;
+            }).join('')}
+          </div>
+        </div>`;
+    }).filter(Boolean).join('');
+
+    if (!rowsHtml) return '';
+    return `
+      <div class="qid-section">
+        <div class="qid-section-head">
+          <strong>${esc(sec.sectionEn)}</strong>
+          <span>${esc(sec.sectionZh)}</span>
+        </div>
+        ${rowsHtml}
+      </div>`;
+  }).filter(Boolean).join('');
+
+  if (!sectionsHtml) return '';
+
+  const cKey = regKey('sec_quickid');
+  const collapsed = isSectionCollapsed(cKey);
+
+  return `
+    <section class="field-guide-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="field-guide-head collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}">
+        <div>
+          <h2 style="margin:0; font-size:1.06rem; color:var(--primary);">🌿 野外一眼速認特徵表（Field Quick-ID）</h2>
+          <span style="font-size:0.78rem; color:var(--ink-3);">嚴格提取自原誌文本（原文無記載者不臆測）；點擊標籤可標記 📷 已影此特徵。</span>
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+      <div class="collapsible-body">
+        <div class="qid-sections-grid">
+          ${sectionsHtml}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- 7-Angle Photo Shot Checklist (Collapsible!) ----------------
+function renderPhotoChecklistCard(rank, id, photoRec, regKey) {
+  const shotSet = new Set(photoRec.shots || []);
+  const doneCnt = photoRec.shots.length;
+  const totalCnt = PHOTO_SHOTS.length;
+  const missingNames = photoRec.missingShots.map((m) => m.zh);
+
+  const cKey = regKey('sec_photo');
+  const collapsed = isSectionCollapsed(cKey);
+
+  return `
+    <section class="photo-check-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:${collapsed ? '0' : '8px'};">
+        <div>
+          <strong style="color:var(--primary); font-size:0.95rem;">📷 植物攝影打卡（${doneCnt} / ${totalCnt} 個標準部位已影）</strong>
+          <span style="font-size:0.8rem; color:${missingNames.length ? 'var(--ochre)' : 'var(--primary)'}; margin-left:6px;">
+            ${missingNames.length ? `⏳ 待補拍：${missingNames.join('、')}` : '🎉 全部 7 個標準部位已拍齊！'}
+          </span>
+        </div>
+        <div class="pill-bar" style="gap:6px; margin-left:auto;">
+          <button type="button" id="btn-photo-upload-missing" class="btn btn-sm btn-soft" data-no-toggle>📍 上載實拍相片</button>
+          <a href="#/notebook?tab=photos" class="btn btn-sm" data-no-toggle>全部攝影紀錄 →</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body">
+        <div class="pill-bar" style="gap:6px;">
+          ${PHOTO_SHOTS.map((sh) => {
+            const on = shotSet.has(sh.key);
+            return `
+              <button type="button" class="photo-shot-pill ${on ? 'done' : ''}" data-pshot="${sh.key}">
+                <span>${on ? '✅' : sh.icon}</span>
+                <span>${sh.zh}</span>
+              </button>`;
+          }).join('')}
+        </div>
+
+        ${photoRec.photos.length ? `
+          <div class="sighting-photos-grid" style="margin-top:10px;">
+            ${photoRec.photos.slice(0, 6).map((ph) => `
+              <img src="${ph.src}" class="map-popup-img" style="width:64px; height:64px;"
+                data-lightbox-src="${ph.src}" data-lightbox-cap="${esc(ph.place || ph.date || '實拍相片')}" alt="實拍縮圖" />`).join('')}
+          </div>` : ''}
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- HK Herbarium Illustration (Mobile-Safe + Collapsible!) ----------------
+function renderIllusCard(detail, zhTitle, regKey) {
+  const cKey = regKey('sec_illus');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" id="illus-section" data-sec-key="${cKey}" style="margin-top:14px;">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <h3 style="margin:0; font-size:0.98rem; color:var(--primary);">🖼️ 香港植物標本室插圖／圖說</h3>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+      <div class="collapsible-body">
+        <div class="illus-inner">
+          ${detail.illus ? `
+            <div style="display:flex; flex-direction:column; gap:8px;">
+              <img src="${esc(detail.illus)}" alt="${esc(zhTitle || detail.sci)}" class="illus-thumb" id="illus-img"
+                referrerpolicy="no-referrer" decoding="async" />
+              <div id="illus-fallback" class="illus-fallback" style="display:none;">
+                <span>📡 目前未能載入標本館原圖（可能離線中或網絡受限）</span>
+                <div class="pill-bar" style="gap:6px;">
+                  <button type="button" id="btn-retry-illus" class="btn btn-sm btn-soft">🔄 重新載入插圖</button>
+                  <a href="${esc(detail.illus)}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-primary">直接開啟原圖 ↗</a>
+                </div>
+              </div>
+            </div>` : ''}
+          <div style="flex:1; min-width:200px;">
+            <p style="font-size:0.82rem; color:var(--ink-3); margin:0 0 8px;">有網絡時自動載入香港植物標本室原圖（點擊放大）；離線行山時文字對照不受影響。</p>
+            ${detail.illus ? `<p style="margin:0 0 8px;"><a href="${esc(detail.illus)}" target="_blank" rel="noopener noreferrer" class="ext-link-btn">於新分頁開啟標本室原圖 ↗</a></p>` : ''}
+            ${detail.illusDesc ? `<p style="font-size:0.86rem; margin:0; line-height:1.6;">${esc(fmtZh(detail.illusDesc))}</p>` : ''}
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- Personal Sightings & Quick Note (Collapsible!) ----------------
+function renderSightingsCard(sightings, savedNote, regKey) {
+  const cKey = regKey('sec_sightings');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-top:14px;">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3 style="margin:0; font-size:1rem; color:var(--primary);">📍 我的發現地點、相片與學習筆記 (${sightings.length})</h3>
+        <div class="pill-bar" style="gap:6px; margin-left:auto;">
+          <button type="button" id="btn-add-sighting-2" class="btn btn-sm btn-primary" data-no-toggle>＋ 新增發現地點／相片</button>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" style="margin-top:10px;">
+        ${sightings.length ? `
+          <div style="display:grid; gap:10px; margin-bottom:12px;">
+            ${sightings.map((sg) => `
+              <div style="padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--bg); display:flex; gap:12px; flex-wrap:wrap; align-items:flex-start;">
+                ${sg.photos?.[0] ? `<img src="${sg.photos[0]}" class="map-popup-img" data-lightbox-src="${sg.photos[0]}" data-lightbox-cap="${esc(sg.place || sg.date)}" alt="實拍相片" />` : ''}
+                <div style="flex:1; min-width:180px;">
+                  <div style="font-weight:700;">${esc(sg.place || '未命名地點')} <span style="font-weight:400; font-size:0.82rem; color:var(--ink-3);">${esc(sg.date)}</span></div>
+                  ${sg.lat != null ? `<div style="font-size:0.8rem; color:var(--primary);">座標：${sg.lat.toFixed(5)}, ${sg.lng.toFixed(5)}</div>` : ''}
+                  ${sg.shots?.length ? `<div class="pill-bar" style="gap:4px; margin:4px 0;">${sg.shots.map((sk) => {
+                    const sObj = PHOTO_SHOTS.find((x) => x.key === sk);
+                    return sObj ? `<span class="badge badge-native">${sObj.icon} ${sObj.zh}</span>` : '';
+                  }).join('')}</div>` : ''}
+                  ${sg.note ? `<p style="margin:4px 0 6px; font-size:0.86rem;">${esc(sg.note)}</p>` : ''}
+                  <div class="pill-bar" style="gap:6px;">
+                    ${sg.lat != null ? `<a href="#/notebook?tab=map&focus=${encodeURIComponent(sg.id)}" class="btn btn-sm btn-soft">🗺️ 在地圖顯示</a>` : ''}
+                    ${sg.lat != null ? `<a href="https://www.google.com/maps/search/?api=1&query=${sg.lat},${sg.lng}" target="_blank" rel="noopener" class="btn btn-sm">導航 ↗</a>` : ''}
+                    <button type="button" class="btn btn-sm" data-edit-sighting="${esc(sg.id)}">編輯</button>
+                  </div>
+                </div>
+              </div>`).join('')}
+          </div>` : `<p style="font-size:0.85rem; color:var(--ink-3); margin:0 0 10px;">未有野外地點紀錄。按右上角可上載相片（自動讀 EXIF GPS 並同步攝影特徵打卡）或於地圖落釘！</p>`}
+        <div class="field">
+          <label for="quick-study-note">個人速記（自動存於本機）：</label>
+          <textarea id="quick-study-note" rows="2" placeholder="寫低你辨認呢種植物嘅口訣或觀察心得…">${esc(savedNote)}</textarea>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderMissingHint(lang, extLinks) {
+  const c = lang === 'ZH' ? '本地《深圳植物誌》暫無此物種配對中文描述。' : '本地《香港植物誌》暫無此物種英文描述。';
+  const iplant = extLinks.find((l) => l.label.includes('iPlant'));
+  const cuhk = extLinks.find((l) => l.label.includes('中大'));
+  return `<div class="missing-col">${c}<div style="margin-top:6px; display:flex; gap:6px; flex-wrap:wrap; font-style:normal;">
+    ${cuhk ? `<a href="${esc(cuhk.url)}" target="_blank" rel="noopener" class="ext-link-btn">${esc(cuhk.label)} ↗</a>` : ''}
+    ${iplant ? `<a href="${esc(iplant.url)}" target="_blank" rel="noopener" class="ext-link-btn">植物智 FOC ↗</a>` : ''}
+  </div></div>`;
+}
+
+function buildHighlightRegexes(traits, lang, focusTraitId) {
+  const list = [];
+  const ordered = focusTraitId
+    ? [...traits.filter((t) => t.id === focusTraitId), ...traits.filter((t) => t.id !== focusTraitId)]
+    : traits;
+  const seenPat = new Set();
+  for (const t of ordered.slice(0, 22)) {
+    const raw = lang === 'en' ? t.enRe : t.zhRe;
+    if (!raw || seenPat.has(raw)) continue;
+    seenPat.add(raw);
+    try {
+      const rx = new RegExp(raw, lang === 'en' ? 'gi' : 'g');
+      list.push({ tid: t.id, zh: t.zh, rx });
+    } catch (_) {}
+  }
+  return list;
+}
+
+function highlightText(text, terms, enabled) {
+  if (!text) return '';
+  if (!enabled || !terms.length) return esc(text);
+  const spans = [];
+  for (const item of terms) {
+    item.rx.lastIndex = 0;
+    let m;
+    let guard = 0;
+    while ((m = item.rx.exec(text)) && guard++ < 15) {
+      if (!m[0]) break;
+      const s = m.index;
+      const e = s + m[0].length;
+      if (!spans.some((sp) => !(e <= sp.s || s >= sp.e))) {
+        spans.push({ s, e, tid: item.tid, zh: item.zh });
+      }
+    }
+  }
+  if (!spans.length) return esc(text);
+  spans.sort((a, b) => a.s - b.s);
+  let out = '';
+  let pos = 0;
+  for (const sp of spans) {
+    if (sp.s > pos) out += esc(text.slice(pos, sp.s));
+    out += `<mark class="hl" data-tid="${esc(sp.tid)}" title="按此查看所有具「${esc(sp.zh)}」嘅香港植物">${esc(text.slice(sp.s, sp.e))}</mark>`;
+    pos = sp.e;
+  }
+  if (pos < text.length) out += esc(text.slice(pos));
+  return out;
+}
+
+function renderKeysPanel(detail, rank, id, regKey) {
+  const hasEn = detail.keyEn?.length > 0;
+  const hasZh = detail.keyZh?.length > 0;
+  const cKey = regKey('sec_keys');
+  const collapsed = isSectionCollapsed(cKey);
+  const renderRows = (rows, isZh, prefix) => rows.map((r, i) => `
+    <div class="key-row" data-key-step="${prefix}-${esc(r.step.replace(/[ab]$/i, ''))}" data-idx="${i}">
+      <span class="key-num">${esc(r.step)}</span>
+      <span class="key-desc">${esc(isZh ? fmtZh(r.text) : r.text)}</span>
+      <span class="key-target">
+        ${r.targetId
+          ? `<a href="${taxonUrl(r.targetRank, r.targetId)}" class="btn btn-sm btn-primary">${esc(isZh ? fmtZh(r.to || '前往') : (r.to || 'Open'))} →</a>`
+          : r.next
+            ? `<button type="button" class="btn btn-sm btn-soft" data-jump-step="${prefix}-${esc(r.next)}">跳至第 ${esc(r.next)} 步 ↓</button>`
+            : r.to ? `<span class="badge badge-sz">${esc(isZh ? fmtZh(r.to) : r.to)}</span>` : ''}
+      </span>
+    </div>`).join('');
+
+  return `
+    <section class="key-section collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3 style="margin:0; color:var(--primary);">🔑 互動分屬／分種檢索表（Dichotomous Key）</h3>
+        <div class="pill-bar" style="gap:6px; margin-left:auto;">
+          <a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-sm btn-soft" data-no-toggle>🧭 步進檢索專頁 →</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div class="compare-cols ${hasEn && hasZh ? '' : 'mode-stack'}" style="border:1px solid var(--border); border-radius:10px;">
+          ${hasEn ? `<div class="compare-col col-en"><div class="col-lang-tag">FOHK 英文檢索表 (${detail.keyEn.length} 條)</div>${renderRows(detail.keyEn, false, 'en')}</div>` : ''}
+          ${hasZh ? `<div class="compare-col col-zh"><div class="col-lang-tag">${detail.zhSrc === 'kfbg' ? 'KFBG 香港蕨類誌中文檢索表' : 'FOSZ 中文檢索表'} (${detail.keyZh.length} 條)</div>${renderRows(detail.keyZh, true, 'zh')}</div>` : ''}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function bindKeyEvents(root) {
+  root.querySelectorAll('[data-jump-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetKey = btn.dataset.jumpStep;
+      root.querySelectorAll('.key-row.highlight-step').forEach((x) => x.classList.remove('highlight-step'));
+      const hits = root.querySelectorAll(`.key-row[data-key-step="${CSS.escape(targetKey)}"]`);
+      hits.forEach((h) => h.classList.add('highlight-step'));
+      if (hits[0]) hits[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  });
+}
+
+function renderChildrenList(rank, detail, regKey) {
+  const hkOnly = state.prefs.hkOnly;
+  if (rank === 'family' && detail.genera?.length) {
+    const gens = detail.genera.map((gid) => state.genById.get(gid)).filter((g) => g && (!hkOnly || g.hk));
+    if (!gens.length) return '';
+    const cKey = regKey('sec_children');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-top:16px;">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h3 style="margin:0; color:var(--primary);">本科收錄之屬（${gens.length} 屬）</h3>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body" style="margin-top:10px;">
+          <div class="taxon-grid">
+            ${gens.map((g) => `
+              <article class="taxon-card" data-open="${taxonUrl('genus', g.id)}">
+                <div class="taxon-card-head">
+                  <div>
+                    <div class="taxon-zh">${esc(taxonDisplayZh(g) || g.sci)}</div>
+                    <div class="taxon-sci">${esc(g.sci)}</div>
+                  </div>
+                  <span class="badge ${g.src === 'both' ? 'badge-both' : 'badge-hk'}">${g.sCnt} 種</span>
+                </div>
+                ${g.apgDiff && g.apgZh ? `<div class="taxon-meta"><span class="badge badge-protected">APG: ${esc(g.apgZh)}</span></div>` : ''}
+              </article>`).join('')}
+          </div>
+        </div>
+      </section>`;
+  }
+  if (rank === 'genus' && detail.species?.length) {
+    const sps = detail.species.map((sid) => state.spById.get(sid)).filter((s) => s && (!hkOnly || s.hk));
+    if (!sps.length) return '';
+    const cKey = regKey('sec_children');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-top:16px;">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <h3 style="margin:0; color:var(--primary);">本屬收錄之物種（${sps.length} 種，可按 ⚖️ 並排對比近緣種）</h3>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body" style="margin-top:10px;">
+          <div class="taxon-grid">
+            ${sps.map((s) => {
+              const inCmp = isInCompare(s.id);
+              const pr = getEffectivePhotoRecord('species', s.id);
+              return `
+                <article class="taxon-card" data-open="${taxonUrl('species', s.id)}">
+                  <div class="taxon-card-head">
+                    <div>
+                      <div class="taxon-zh">${esc(taxonDisplayZh(s) || s.sShort)}</div>
+                      <div class="taxon-sci">${esc(s.sShort || s.sci)}</div>
+                      ${s.en ? `<div class="taxon-en">${esc(s.en)}</div>` : ''}
+                    </div>
+                    <span class="badge ${s.src === 'both' ? 'badge-both' : 'badge-hk'}">${s.src === 'both' ? '雙語' : '香港'}</span>
+                  </div>
+                  <div class="taxon-actions-row">
+                    <button type="button" class="btn btn-sm ${inCmp ? 'btn-ochre' : ''}" data-child-cmp="${s.id}">${inCmp ? '✓ 對比中' : '⚖️ 對比'}</button>
+                    ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
+                  </div>
+                </article>`;
+            }).join('')}
+          </div>
+        </div>
+      </section>`;
+  }
+  return '';
+}
+
+// ---------------- Botanical Latin Etymology & Flower Lore Card (v3.4.0) ----------------
+function renderLatinEtymologyCard(rank, sci, regKey) {
+  if (!sci) return '';
+  const cKey = regKey('etymology');
+  const collapsed = isSectionCollapsed(cKey);
+  const inner = state.latinDict
+    ? renderLatinEtymologyInner(rank, sci)
+    : `<div style="font-size:0.84rem; color:var(--ink-3); padding:6px 0;">⏳ 正在載入 4 本權威參考書拉丁詞源與花語典故…</div>`;
+
+  return `
+    <section class="card etymology-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-bottom:14px;">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🏛️ 拉丁學名詞源與花語典故（Latin Etymology）</h3>
+          <span class="sci-name" style="font-size:0.86rem; color:var(--ink-2);">${esc(sci)}</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <a href="#/glossary?tab=latin&q=${encodeURIComponent(sci.split(/\s+/)[0])}" class="btn btn-sm btn-soft" data-no-toggle>🏛️ 拉丁詞典</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" id="etymology-body" style="margin-top:10px;">
+        ${inner}
+      </div>
+    </section>
+  `;
+}
+
+function renderLatinEtymologyInner(rank, sci) {
+  const { parts, lore, loreMatch } = explainLatinName(rank, sci);
+  if (!parts.length && !lore) {
+    return `<div style="font-size:0.84rem; color:var(--ink-3);">4 本拉丁詞源參考書暫無此學名的直接收錄。</div>`;
+  }
+
+  const partsHtml = parts.map((p) => {
+    const e = p.entry;
+    if (!e) {
+      return `
+        <div class="etym-part-item is-missing">
+          <div class="etym-part-head">
+            <span class="etym-role">${esc(p.role)}</span>
+            <button type="button" class="etym-token-btn" data-latin-lookup="${esc(p.token)}" title="按此在拉丁詞源字典搜尋相近詞根">${esc(p.token)} 🔍</button>
+          </div>
+          ${p.note
+            ? `<div class="etym-def-text">${esc(p.note)}</div>`
+            : `<div class="etym-missing-note">4 本權威參考書（Names of Plants · Plant Names Simplified · Latin for Gardeners）暫無「<code>${esc(p.token)}</code>」的直接收錄（可能為較罕見地方專名或人名），絕不杜撰猜測。</div>`}
+        </div>`;
+    }
+
+    return `
+      <div class="etym-part-item">
+        <div class="etym-part-head">
+          <span class="etym-role">${esc(p.role)}</span>
+          <button type="button" class="etym-token-btn" data-latin-lookup="${esc(e.t)}" title="按此於拉丁詞源彈窗詳查「${esc(e.t)}」">${esc(p.token)}${e.t.toLowerCase() !== p.token.toLowerCase() ? ` → ${esc(e.t)}` : ''}</button>
+          ${e.p ? `<span class="etym-pron" title="發音參考">[${esc(e.p)}]</span>` : ''}
+          ${e.v?.length ? `<span class="etym-variants">${esc(e.v.join(', '))}</span>` : ''}
+          <div class="pill-bar" style="gap:4px; margin-left:auto;">
+            ${(e.defs || []).map((d) => {
+              const meta = LATIN_SOURCE_META[d.s] || { label: d.s, badge: 'badge-sz' };
+              return `<span class="badge ${meta.badge}" title="${esc(meta.full || d.s)}">${esc(meta.label)}</span>`;
+            }).join('')}
+          </div>
+        </div>
+        <div class="etym-defs-list">
+          ${(e.defs || []).map((d) => {
+            const meta = LATIN_SOURCE_META[d.s] || { label: d.s, badge: 'badge-sz' };
+            return `
+              <div class="etym-def-text">
+                ${e.defs.length > 1 ? `<span class="dict-def-src">${esc(meta.label)}:</span> ` : ''}
+                ${esc(d.d)}
+              </div>`;
+          }).join('')}
+        </div>
+      </div>`;
+  }).join('');
+
+  const loreBadgeText = loreMatch === 'species'
+    ? '精準對應本種'
+    : loreMatch === 'genus' || loreMatch === 'genus-exact'
+      ? `同屬花語（${lore?.sci || ''}）`
+      : `同屬相關種（${lore?.sci || ''}）`;
+
+  const loreHtml = lore ? `
+    <div class="flower-lore-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <strong style="color:var(--primary); font-size:0.9rem;">🌸 花語與文化典故 · <span class="sci-name">${esc(lore.sci)}</span></strong>
+        <div style="display:flex; gap:5px; flex-wrap:wrap;">
+          <span class="badge badge-sz">${esc(loreBadgeText)}</span>
+          <span class="badge badge-native" title="The Complete Language of Flowers (S. Theresa Dietz)">Language of Flowers</span>
+        </div>
+      </div>
+      ${lore.cn?.length ? `<div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:4px;">英文俗名：${esc(lore.cn.join(' · '))}</div>` : ''}
+      ${lore.m ? `<div class="etym-def-text"><strong>花語象徵：</strong>${esc(lore.m)}</div>` : ''}
+      ${lore.pw ? `<div class="etym-def-text"><strong>傳統寓意：</strong>${esc(lore.pw)}</div>` : ''}
+      ${lore.f ? `<div class="etym-def-text"><strong>民俗與典故：</strong>${esc(lore.f)}</div>` : ''}
+    </div>` : '';
+
+  return `
+    <div class="etym-parts-grid">${partsHtml}</div>
+    ${loreHtml}
+    <div style="margin-top:8px; font-size:0.75rem; color:var(--ink-3);">
+      出處：<em>The Names of Plants</em> · <em>Plant Names Simplified</em> · <em>A Portable Latin for Gardeners</em> · <em>The Complete Language of Flowers</em>（點擊任一拉丁詞組可即時展開詞典深查）
+    </div>
+  `;
+}

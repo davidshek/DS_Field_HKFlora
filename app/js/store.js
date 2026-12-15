@@ -1,0 +1,1443 @@
+/**
+ * Central App Store:
+ * - Loads core offline JSON indexes (meta, index, traits, s2t)
+ * - Lazy-loads & caches family, genus, and species chunk detail files
+ * - Persists settings, bookmarks & seen list in localStorage
+ * - Persists Field Sightings (GPS coords, location name, date, notes & compressed photos) in IndexedDB
+ */
+import { initS2T, normalizeSearch, toTraditional } from './s2t.js';
+import { decryptVaultAsset, isVaultUnlocked, lockVault } from './vault.js';
+
+export { isVaultUnlocked, lockVault };
+
+const LS_KEY = 'hk_flora_user_v1';
+const IDB_NAME = 'hk_flora_field_db';
+const IDB_VERSION = 2;
+const IDB_STORE = 'sightings';
+const IDB_NOTES_STORE = 'field_notes';
+
+export const FIELD_NOTE_CATEGORIES = ['辨識技巧', '科屬對比', '行山路線', '攝影心得', '其他'];
+
+export const PHOTO_SHOTS = [
+  { key: 'whole', icon: '🌳', zh: '全株習性', en: 'Habit' },
+  { key: 'stem', icon: '🪵', zh: '莖幹樹皮', en: 'Stem / Bark' },
+  { key: 'leaf_up', icon: '🍃', zh: '葉面葉序', en: 'Leaf Adaxial' },
+  { key: 'leaf_down', icon: '🔎', zh: '葉背毛被托葉', en: 'Abaxial / Hairs' },
+  { key: 'infl', icon: '💐', zh: '花序', en: 'Inflorescence' },
+  { key: 'flower', icon: '🌸', zh: '花朵近鏡', en: 'Flower' },
+  { key: 'fruit', icon: '🍒', zh: '果實種子', en: 'Fruit / Seed' },
+];
+
+export const state = {
+  ready: false,
+  meta: null,
+  families: [],
+  genera: [],
+  species: [],
+  famById: new Map(),
+  genById: new Map(),
+  spById: new Map(),
+
+  organs: [],
+  groups: [],
+  traits: [],
+  indumentum: [],
+  traitById: new Map(),
+
+  // Lazy-loaded detail caches
+  familiesDetail: null,
+  generaDetail: null,
+  topKeys: null,
+  familyGuides: null,
+  apg4Map: null,
+  botanicalDict: null,
+  dictByKey: null,
+  latinDict: null,
+  latinByKey: null,
+  flowerLoreBySci: null,
+  flowerLoreByGenus: null,
+  vaultUnlocked: false,
+  vaultKfbg: null,
+  vaultStats: null,
+  speciesChunks: new Map(),
+
+  // User preferences & personal data
+  prefs: {
+    theme: 'light',
+    s2t: true,            // Default ON: read FOSZ in HK Traditional Chinese
+    hkOnly: true,         // Default ON: Hong Kong plants primary
+    compareLayout: 'side',// 'side' | 'stack' | 'en' | 'zh'
+    compareMode: 'organ', // 'organ' (CUHK Factsheet style) | 'full'
+    swapCols: false,
+    highlightTraits: true,
+    tapDict: false,        // Tap English word in FOHK descriptions to look up in botanical dictionary
+    glossaryMask: 'none', // 'none' | 'en' | 'zh'
+    familyCardTab: 'mnemonic', // 'mnemonic' | 'auto'
+    keyViewMode: 'stepper',    // 'stepper' | 'table'
+    keyLangMode: 'both',       // 'both' | 'en' | 'zh'
+    compareDetailLang: 'both', // 'both' | 'zh' | 'en'
+    collapsedSections: {},     // { sectionKey: true } — default expanded (false)
+    offlinePack: { version: '', at: 0, total: 0 },
+  },
+  bookmarks: {},          // { 'species:S_HK_7924': { rank, id, ts } }
+  seen: {},               // { 'S_HK_7924': { date, note } }
+  notes: {},              // { 'species:S_HK_7924': 'my study notes' }
+  tags: {},               // { 'species:S_HK_7924': ['紅樹林', '海邊必認'] }
+  photoLog: {},           // { 'species:S_HK_7924': { shots: ['whole',...], traits: ['leafMargin:Entire 全緣',...], updatedAt } }
+  compareList: [],        // up to 3 species IDs for side-by-side field comparison
+  sightings: [],          // Loaded from IndexedDB: [{ id, taxonId, rank, sci, zh, lat, lng, place, date, note, photos: [dataUrl], shots: [], traits: [] }]
+  fieldNotes: [],         // Loaded from IndexedDB v2: [{ id, title, category, tags, content, photos, pinned, createdAt, updatedAt }]
+};
+
+// ---------------- Utility Helpers ----------------
+export function esc(str) {
+  if (str == null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function fmtZh(text) {
+  if (!text) return '';
+  return state.prefs.s2t ? toTraditional(text) : text;
+}
+
+export function taxonDisplayZh(item) {
+  if (!item) return '';
+  if (item.zhHK) return item.zhHK;
+  if (item.zhSZ) return fmtZh(item.zhSZ);
+  return '';
+}
+
+export function showToast(msg, ms = 2400) {
+  const el = document.getElementById('toast');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), ms);
+}
+
+/** Build verified external authority deep-links for a Hong Kong taxon (zero guessed 404s). */
+export function buildExternalLinks(rank, detail) {
+  const links = [];
+  const shortSci = (detail.sciShort || detail.sci || '').trim();
+  const encSci = encodeURIComponent(shortSci);
+
+  // 1. HK Herbarium (exact official page using CSV FID/GID/SID!)
+  if (detail.fohkId) {
+    links.push({
+      label: '香港植物標本室',
+      url: `https://www.herbarium.gov.hk/tc/hk-plant-database/plant-detail/index.html?pType=${rank}&oID=${encodeURIComponent(detail.fohkId)}`,
+    });
+  } else {
+    links.push({
+      label: '香港植物標本室搜尋',
+      url: `https://www.herbarium.gov.hk/tc/hk-plant-database/search-result/index.html?quick_search=${encSci}`,
+    });
+  }
+
+  // 2. CUHK Shiu-Ying Hu Herbarium (verified live sitemap URL or direct collections search — zero 404s!)
+  if (rank === 'species' && detail.cuhkUrl) {
+    const kindLabels = {
+      pro: '中大胡秀英 Factsheet Pro',
+      std: '中大胡秀英 Factsheet',
+      lcf: '中大胡秀英 LCF 專頁',
+      sci: '中大胡秀英植物繪圖',
+    };
+    links.push({
+      label: kindLabels[detail.cuhkKind] || '中大胡秀英專頁',
+      url: detail.cuhkUrl,
+      verified: true,
+    });
+  } else {
+    links.push({
+      label: '搜尋中大胡秀英標本館',
+      url: `https://syhuherbarium.sls.cuhk.edu.hk/collections/?s=${encSci}`,
+    });
+  }
+
+  // 3. HKCWW 柴娃娃植物網 (native direct database query endpoint — no broken Google wrapper!)
+  links.push({
+    label: '柴娃娃植物網 HKCWW',
+    url: `https://hkcww.org/hkplant/readdb_photo_v7.php?f1=${encSci}&f2=any&f2b=apg&f3=any&f4=any&f5=any&f6=any&f7=any&f8=any&f8a=any&f9=any&f10=10&f11=any`,
+  });
+
+  // 4. iPlant 中國植物智 (FOC / FRPS)
+  links.push({
+    label: '中國植物智 iPlant (FOC)',
+    url: `https://www.iplant.cn/info/${encSci}?t=focn`,
+  });
+
+  return links;
+}
+
+export function isSectionCollapsed(key) {
+  return !!(state.prefs.collapsedSections && state.prefs.collapsedSections[key]);
+}
+
+export function toggleSectionCollapsed(key) {
+  if (!state.prefs.collapsedSections) state.prefs.collapsedSections = {};
+  const next = !state.prefs.collapsedSections[key];
+  if (next) state.prefs.collapsedSections[key] = true;
+  else delete state.prefs.collapsedSections[key];
+  saveLocal();
+  return next;
+}
+
+export function setManySectionsCollapsed(keys, collapsed) {
+  if (!state.prefs.collapsedSections) state.prefs.collapsedSections = {};
+  for (const k of keys) {
+    if (collapsed) state.prefs.collapsedSections[k] = true;
+    else delete state.prefs.collapsedSections[k];
+  }
+  saveLocal();
+}
+
+// ---------------- LocalStorage Persistence ----------------
+function loadLocal() {
+  try {
+    const raw = localStorage.getItem(LS_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved.prefs) Object.assign(state.prefs, saved.prefs);
+    if (saved.bookmarks) state.bookmarks = saved.bookmarks;
+    if (saved.seen) state.seen = saved.seen;
+    if (saved.notes) state.notes = saved.notes;
+    if (saved.tags) state.tags = saved.tags;
+    if (saved.photoLog) state.photoLog = saved.photoLog;
+  } catch (_) {}
+}
+
+export function saveLocal() {
+  try {
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        prefs: state.prefs,
+        bookmarks: state.bookmarks,
+        seen: state.seen,
+        notes: state.notes,
+        tags: state.tags,
+        photoLog: state.photoLog,
+      })
+    );
+  } catch (_) {}
+}
+
+export function applyTheme() {
+  document.documentElement.dataset.theme = state.prefs.theme === 'dark' ? 'dark' : 'light';
+  const s2tBtn = document.getElementById('btn-s2t-global');
+  if (s2tBtn) {
+    s2tBtn.classList.toggle('active', !!state.prefs.s2t);
+    s2tBtn.textContent = state.prefs.s2t ? '繁' : '简';
+    s2tBtn.title = state.prefs.s2t ? '目前：深圳植物誌自動轉繁體（按此切換原裝簡體）' : '目前：顯示原裝簡體（按此切換簡轉繁）';
+  }
+}
+
+export function toggleBookmark(rank, id) {
+  const key = `${rank}:${id}`;
+  if (state.bookmarks[key]) {
+    delete state.bookmarks[key];
+    saveLocal();
+    showToast('已取消收藏');
+    return false;
+  }
+  state.bookmarks[key] = { rank, id, ts: Date.now() };
+  saveLocal();
+  showToast('已加入收藏清單');
+  return true;
+}
+
+export function isBookmarked(rank, id) {
+  return !!state.bookmarks[`${rank}:${id}`];
+}
+
+export function toggleSeen(spId) {
+  if (state.seen[spId]) {
+    delete state.seen[spId];
+    saveLocal();
+    showToast('已取消「已見過」標記');
+    return false;
+  }
+  state.seen[spId] = { date: new Date().toISOString().slice(0, 10) };
+  saveLocal();
+  showToast('已標記為行山見過！');
+  return true;
+}
+
+export function isSeen(spId) {
+  return !!state.seen[spId];
+}
+
+export function saveTaxonNote(rank, id, text) {
+  const key = `${rank}:${id}`;
+  const clean = (text || '').trim();
+  if (!clean) delete state.notes[key];
+  else state.notes[key] = clean;
+  saveLocal();
+}
+
+export function getTaxonNote(rank, id) {
+  return state.notes[`${rank}:${id}`] || '';
+}
+
+// ---------------- Custom Personal Plant Tags (v3.1.0) ----------------
+export function normalizeTag(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^[#＃]+/, '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 32);
+}
+
+export function getTaxonTags(rank, id) {
+  return state.tags[`${rank}:${id}`] || [];
+}
+
+export function addTaxonTag(rank, id, rawTag) {
+  const tag = normalizeTag(rawTag);
+  if (!tag) return false;
+  const key = `${rank}:${id}`;
+  const cur = state.tags[key] || [];
+  if (cur.includes(tag)) return false;
+  state.tags[key] = [...cur, tag];
+  saveLocal();
+  return true;
+}
+
+export function removeTaxonTag(rank, id, rawTag) {
+  const tag = normalizeTag(rawTag);
+  const key = `${rank}:${id}`;
+  const cur = state.tags[key] || [];
+  if (!cur.includes(tag)) return false;
+  const next = cur.filter((t) => t !== tag);
+  if (next.length) state.tags[key] = next;
+  else delete state.tags[key];
+  saveLocal();
+  return true;
+}
+
+export function toggleTaxonTag(rank, id, rawTag) {
+  const tag = normalizeTag(rawTag);
+  if (!tag) return false;
+  const cur = getTaxonTags(rank, id);
+  if (cur.includes(tag)) {
+    removeTaxonTag(rank, id, tag);
+    return false;
+  }
+  addTaxonTag(rank, id, tag);
+  return true;
+}
+
+export function getAllTagStats() {
+  const map = new Map();
+  for (const [key, arr] of Object.entries(state.tags || {})) {
+    if (!Array.isArray(arr) || !arr.length) continue;
+    const [rank, id] = key.split(':');
+    if (!rank || !id) continue;
+    for (const raw of arr) {
+      const tag = normalizeTag(raw);
+      if (!tag) continue;
+      if (!map.has(tag)) {
+        map.set(tag, { tag, count: 0, speciesCount: 0, genusCount: 0, familyCount: 0, items: [] });
+      }
+      const rec = map.get(tag);
+      rec.count++;
+      if (rank === 'species') rec.speciesCount++;
+      else if (rank === 'genus') rec.genusCount++;
+      else if (rank === 'family') rec.familyCount++;
+      rec.items.push({ rank, id });
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'zh-Hant'));
+}
+
+export function renameTag(oldRaw, newRaw) {
+  const oldTag = normalizeTag(oldRaw);
+  const newTag = normalizeTag(newRaw);
+  if (!oldTag || !newTag || oldTag === newTag) return 0;
+  let changed = 0;
+  for (const [key, arr] of Object.entries(state.tags || {})) {
+    if (!Array.isArray(arr) || !arr.includes(oldTag)) continue;
+    const merged = Array.from(new Set(arr.map((t) => (t === oldTag ? newTag : t))));
+    state.tags[key] = merged;
+    changed++;
+  }
+  if (changed) saveLocal();
+  return changed;
+}
+
+export function deleteTagEverywhere(rawTag) {
+  const tag = normalizeTag(rawTag);
+  if (!tag) return 0;
+  let removed = 0;
+  for (const [key, arr] of Object.entries(state.tags || {})) {
+    if (!Array.isArray(arr) || !arr.includes(tag)) continue;
+    const next = arr.filter((t) => t !== tag);
+    if (next.length) state.tags[key] = next;
+    else delete state.tags[key];
+    removed++;
+  }
+  if (removed) saveLocal();
+  return removed;
+}
+
+// ---------------- Photography Shot Checklist (Bidirectionally Linked with Sightings!) ----------------
+export function getEffectivePhotoRecord(rank, id) {
+  const key = `${rank}:${id}`;
+  const direct = state.photoLog[key] || { shots: [], traits: [], updatedAt: 0 };
+  const shotSet = new Set(direct.shots || []);
+  const traitSet = new Set(direct.traits || []);
+  const linkedSightings = state.sightings.filter((s) => s.taxonId === id && (s.rank || 'species') === rank);
+  let latestTs = direct.updatedAt || 0;
+  const photos = [];
+  for (const sg of linkedSightings) {
+    for (const sh of sg.shots || []) shotSet.add(sh);
+    for (const tr of sg.traits || []) traitSet.add(tr);
+    if (sg.ts && sg.ts > latestTs) latestTs = sg.ts;
+    for (const ph of sg.photos || []) photos.push({ src: ph, place: sg.place, date: sg.date, sightingId: sg.id });
+  }
+  const shots = PHOTO_SHOTS.map((p) => p.key).filter((k) => shotSet.has(k));
+  const missingShots = PHOTO_SHOTS.filter((p) => !shotSet.has(p.key));
+  return {
+    shots,
+    traits: Array.from(traitSet),
+    missingShots,
+    photos,
+    linkedSightings,
+    updatedAt: latestTs,
+    hasAny: shots.length > 0 || traitSet.size > 0 || photos.length > 0,
+  };
+}
+
+export function togglePhotoShot(rank, id, shotKey) {
+  const key = `${rank}:${id}`;
+  const cur = state.photoLog[key] || { shots: [], traits: [], updatedAt: 0 };
+  const set = new Set(cur.shots || []);
+  let added = false;
+  if (set.has(shotKey)) set.delete(shotKey);
+  else {
+    set.add(shotKey);
+    added = true;
+  }
+  state.photoLog[key] = {
+    shots: Array.from(set),
+    traits: cur.traits || [],
+    updatedAt: Date.now(),
+  };
+  if (added && rank === 'species' && !state.seen[id]) {
+    state.seen[id] = { date: new Date().toISOString().slice(0, 10) };
+  }
+  saveLocal();
+  return added;
+}
+
+export function togglePhotoTrait(rank, id, traitLabel) {
+  const key = `${rank}:${id}`;
+  const cur = state.photoLog[key] || { shots: [], traits: [], updatedAt: 0 };
+  const set = new Set(cur.traits || []);
+  let added = false;
+  if (set.has(traitLabel)) set.delete(traitLabel);
+  else {
+    set.add(traitLabel);
+    added = true;
+  }
+  state.photoLog[key] = {
+    shots: cur.shots || [],
+    traits: Array.from(set),
+    updatedAt: Date.now(),
+  };
+  saveLocal();
+  return added;
+}
+
+export function getAllPhotographedTaxonKeys() {
+  const map = new Map();
+  for (const key of Object.keys(state.photoLog)) {
+    const [rank, id] = key.split(':');
+    if (rank && id) map.set(key, { rank, id });
+  }
+  for (const sg of state.sightings) {
+    if (!sg.taxonId) continue;
+    const rank = sg.rank || 'species';
+    if ((sg.photos && sg.photos.length) || (sg.shots && sg.shots.length) || (sg.traits && sg.traits.length)) {
+      map.set(`${rank}:${sg.taxonId}`, { rank, id: sg.taxonId });
+    }
+  }
+  return Array.from(map.values()).filter(({ rank, id }) => getEffectivePhotoRecord(rank, id).hasAny);
+}
+
+// ---------------- Side-by-Side Species Compare List (up to 3 HK species) ----------------
+export function isInCompare(spId) {
+  return state.compareList.includes(spId);
+}
+
+export function toggleCompare(spId) {
+  if (state.compareList.includes(spId)) {
+    state.compareList = state.compareList.filter((x) => x !== spId);
+    showToast('已從對比清單移除');
+  } else {
+    if (state.compareList.length >= 3) {
+      showToast('最多同時並排對比 3 種植物（請先移除其中一種）');
+      return false;
+    }
+    state.compareList = [...state.compareList, spId];
+    showToast(`已加入並排對比（${state.compareList.length}/3）`);
+  }
+  window.dispatchEvent(new CustomEvent('flora:compare-changed'));
+  return true;
+}
+
+export function clearCompare() {
+  state.compareList = [];
+  window.dispatchEvent(new CustomEvent('flora:compare-changed'));
+}
+
+// ---------------- IndexedDB for Field Sightings & Photos ----------------
+function openDb() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        reject(new Error('IndexedDB open timeout'));
+      }
+    }, 1500);
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(IDB_NOTES_STORE)) {
+        db.createObjectStore(IDB_NOTES_STORE, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => {
+      if (!settled) { settled = true; clearTimeout(timer); resolve(req.result); }
+    };
+    req.onerror = () => {
+      if (!settled) { settled = true; clearTimeout(timer); reject(req.error); }
+    };
+    req.onblocked = () => {
+      if (!settled) { settled = true; clearTimeout(timer); reject(new Error('IndexedDB blocked')); }
+    };
+  });
+}
+
+export async function loadSightings() {
+  try {
+    const db = await openDb();
+    const list = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    state.sightings = list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  } catch (_) {
+    state.sightings = [];
+  }
+  return state.sightings;
+}
+
+export async function saveSighting(record) {
+  const item = {
+    id: record.id || `sight_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    taxonId: record.taxonId || '',
+    rank: record.rank || 'species',
+    sci: record.sci || '',
+    zh: record.zh || '',
+    lat: typeof record.lat === 'number' && !Number.isNaN(record.lat) ? record.lat : null,
+    lng: typeof record.lng === 'number' && !Number.isNaN(record.lng) ? record.lng : null,
+    place: (record.place || '').trim(),
+    date: record.date || new Date().toISOString().slice(0, 10),
+    note: (record.note || '').trim(),
+    photos: Array.isArray(record.photos) ? record.photos : [],
+    shots: Array.isArray(record.shots) ? record.shots : [],
+    traits: Array.isArray(record.traits) ? record.traits : [],
+    ts: record.ts || Date.now(),
+  };
+
+  // Auto-mark species as seen & sync tagged shots/traits into photoLog
+  if (item.taxonId) {
+    const rank = item.rank || 'species';
+    if (rank === 'species' && !state.seen[item.taxonId]) {
+      state.seen[item.taxonId] = { date: item.date };
+    }
+    if (item.shots.length || item.traits.length) {
+      const pKey = `${rank}:${item.taxonId}`;
+      const cur = state.photoLog[pKey] || { shots: [], traits: [], updatedAt: 0 };
+      const sSet = new Set([...(cur.shots || []), ...item.shots]);
+      const tSet = new Set([...(cur.traits || []), ...item.traits]);
+      state.photoLog[pKey] = {
+        shots: Array.from(sSet),
+        traits: Array.from(tSet),
+        updatedAt: Date.now(),
+      };
+    }
+    saveLocal();
+  }
+
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (e) {
+    console.error('Failed saving sighting to IndexedDB:', e);
+  }
+  const idx = state.sightings.findIndex((s) => s.id === item.id);
+  if (idx >= 0) state.sightings[idx] = item;
+  else state.sightings.unshift(item);
+  return item;
+}
+
+export async function deleteSighting(id) {
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
+  state.sightings = state.sightings.filter((s) => s.id !== id);
+}
+
+export function getSightingsForTaxon(taxonId) {
+  return state.sightings.filter((s) => s.taxonId === taxonId);
+}
+
+// ---------------- Generic Field Identification Notes (IndexedDB v2 + LS Fallback) ----------------
+const LS_FIELD_NOTES_FALLBACK = 'hk_flora_field_notes_fallback_v1';
+
+function sortFieldNotes(list) {
+  return list.sort((a, b) => {
+    if (!!b.pinned !== !!a.pinned) return b.pinned ? 1 : -1;
+    return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+  });
+}
+
+export async function loadFieldNotes() {
+  try {
+    const db = await openDb();
+    const list = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_NOTES_STORE, 'readonly');
+      const req = tx.objectStore(IDB_NOTES_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    state.fieldNotes = sortFieldNotes(list);
+  } catch (_) {
+    try {
+      const raw = localStorage.getItem(LS_FIELD_NOTES_FALLBACK);
+      state.fieldNotes = raw ? sortFieldNotes(JSON.parse(raw)) : [];
+    } catch (__) {
+      state.fieldNotes = [];
+    }
+  }
+  return state.fieldNotes;
+}
+
+export async function saveFieldNote(record) {
+  const now = Date.now();
+  const cleanTags = Array.from(
+    new Set((Array.isArray(record.tags) ? record.tags : []).map(normalizeTag).filter(Boolean))
+  );
+  const item = {
+    id: record.id || `fnote_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    title: (record.title || '').trim() || '未命名野外筆記',
+    category: (record.category || '辨識技巧').trim() || '辨識技巧',
+    tags: cleanTags,
+    content: (record.content || '').trim(),
+    photos: Array.isArray(record.photos) ? record.photos : [],
+    pinned: !!record.pinned,
+    createdAt: record.createdAt || now,
+    updatedAt: now,
+  };
+
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_NOTES_STORE, 'readwrite');
+      tx.objectStore(IDB_NOTES_STORE).put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {
+    // Fallback to localStorage (text-only safe copy if quota tight)
+    try {
+      const next = [...state.fieldNotes.filter((n) => n.id !== item.id), item];
+      localStorage.setItem(LS_FIELD_NOTES_FALLBACK, JSON.stringify(next));
+    } catch (__) {}
+  }
+
+  const idx = state.fieldNotes.findIndex((n) => n.id === item.id);
+  if (idx >= 0) state.fieldNotes[idx] = item;
+  else state.fieldNotes.unshift(item);
+  sortFieldNotes(state.fieldNotes);
+  return item;
+}
+
+export async function deleteFieldNote(id) {
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_NOTES_STORE, 'readwrite');
+      tx.objectStore(IDB_NOTES_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
+  state.fieldNotes = state.fieldNotes.filter((n) => n.id !== id);
+  try {
+    if (localStorage.getItem(LS_FIELD_NOTES_FALLBACK)) {
+      localStorage.setItem(LS_FIELD_NOTES_FALLBACK, JSON.stringify(state.fieldNotes));
+    }
+  } catch (_) {}
+}
+
+export async function togglePinFieldNote(id) {
+  const cur = state.fieldNotes.find((n) => n.id === id);
+  if (!cur) return false;
+  await saveFieldNote({ ...cur, pinned: !cur.pinned });
+  return !cur.pinned;
+}
+
+export function exportUserBackup(includePhotos = true) {
+  const sightingsExport = state.sightings.map((s) => ({
+    ...s,
+    photos: includePhotos ? s.photos : [],
+  }));
+  const fieldNotesExport = state.fieldNotes.map((n) => ({
+    ...n,
+    photos: includePhotos ? n.photos : [],
+  }));
+  return JSON.stringify(
+    {
+      app: 'hk-field-flora',
+      exportedAt: new Date().toISOString(),
+      bookmarks: state.bookmarks,
+      seen: state.seen,
+      notes: state.notes,
+      tags: state.tags,
+      photoLog: state.photoLog,
+      sightings: sightingsExport,
+      fieldNotes: fieldNotesExport,
+    },
+    null,
+    2
+  );
+}
+
+export async function importUserBackup(jsonText) {
+  const parsed = JSON.parse(jsonText);
+  if (!parsed || parsed.app !== 'hk-field-flora') {
+    throw new Error('無效的備份檔格式');
+  }
+  if (parsed.bookmarks) Object.assign(state.bookmarks, parsed.bookmarks);
+  if (parsed.seen) Object.assign(state.seen, parsed.seen);
+  if (parsed.notes) Object.assign(state.notes, parsed.notes);
+  if (parsed.tags) {
+    for (const [k, arr] of Object.entries(parsed.tags)) {
+      if (!Array.isArray(arr)) continue;
+      state.tags[k] = Array.from(new Set([...(state.tags[k] || []), ...arr.map(normalizeTag).filter(Boolean)]));
+    }
+  }
+  if (parsed.photoLog) Object.assign(state.photoLog, parsed.photoLog);
+  saveLocal();
+  if (Array.isArray(parsed.sightings)) {
+    for (const s of parsed.sightings) {
+      await saveSighting(s);
+    }
+  }
+  if (Array.isArray(parsed.fieldNotes)) {
+    for (const n of parsed.fieldNotes) {
+      await saveFieldNote(n);
+    }
+  }
+}
+
+// ---------------- Data Loading ----------------
+export async function initStore() {
+  loadLocal();
+  applyTheme();
+
+  const [meta, idx, traitsData, s2tData] = await Promise.all([
+    fetch('./data/meta.json').then((r) => r.json()),
+    fetch('./data/index.json').then((r) => r.json()),
+    fetch('./data/traits.json').then((r) => r.json()),
+    fetch('./data/s2t.json').then((r) => r.json()),
+  ]);
+
+  initS2T(s2tData);
+  state.meta = meta;
+  state.organs = traitsData.organs;
+  state.groups = traitsData.groups;
+  state.traits = traitsData.traits;
+  state.indumentum = traitsData.indumentum;
+  state.traitById = new Map();
+  for (const t of [...state.traits, ...state.indumentum]) {
+    state.traitById.set(t.id, t);
+  }
+
+  // Pre-build search keys (normalized Traditional->Simplified + lowercase, incl. APG IV / PPG I family names!)
+  state.families = idx.families.map((f) => ({
+    ...f,
+    _q: normalizeSearch(`${f.sci} ${f.zhHK} ${f.zhSZ} ${(f.apgList || []).join(' ')} ${(f.apgZhList || []).join(' ')}`),
+  }));
+  state.genera = idx.genera.map((g) => ({
+    ...g,
+    _q: normalizeSearch(`${g.sci} ${g.zhHK} ${g.zhSZ} ${g.apg || ''} ${g.apgZh || ''}`),
+  }));
+  state.species = idx.species.map((s) => ({
+    ...s,
+    _q: normalizeSearch(`${s.sci} ${s.zhHK} ${s.zhSZ} ${s.en} ${s.apg || ''} ${s.apgZh || ''} ${(s.syns || []).join(' ')}`),
+    _trSet: new Set(s.tr || []),
+  }));
+
+  state.famById = new Map(state.families.map((f) => [f.id, f]));
+  state.genById = new Map(state.genera.map((g) => [g.id, g]));
+  state.spById = new Map(state.species.map((s) => [s.id, s]));
+
+  await Promise.all([loadSightings(), loadFieldNotes()]);
+  if (isVaultUnlocked()) {
+    await loadAndApplyKfbgVault();
+  }
+  state.ready = true;
+}
+
+/**
+ * Decrypt `vault_kfbg.enc` and merge all KFBG 2003 fern families/genera/species,
+ * 58-couplet fern key, and 34 fern-specific traits cleanly into live in-memory state.
+ */
+export async function loadAndApplyKfbgVault() {
+  if (state.vaultKfbg) {
+    state.vaultUnlocked = true;
+    return true;
+  }
+  const kfbg = await decryptVaultAsset('./data/vault_kfbg.enc');
+  if (!kfbg) {
+    state.vaultUnlocked = false;
+    return false;
+  }
+  state.vaultKfbg = kfbg;
+  state.vaultStats = kfbg.stats || null;
+  state.vaultUnlocked = true;
+
+  // 1. Merge Fern organ, groups, and 34 fern-specific traits
+  const ft = kfbg.fernTraits;
+  if (ft?.organ && !state.organs.some((o) => o.id === ft.organ.id)) {
+    state.organs.push(ft.organ);
+  }
+  for (const g of ft?.groups || []) {
+    if (!state.groups.some((x) => x.id === g.id)) state.groups.push(g);
+  }
+  for (const t of ft?.traits || []) {
+    if (!state.traitById.has(t.id)) {
+      state.traits.push(t);
+      state.traitById.set(t.id, t);
+    }
+  }
+
+  // 2. Merge KFBG fern families index (47 fams incl. F_monachosoraceae)
+  for (const fRaw of kfbg.familiesIndex || []) {
+    const fObj = {
+      ...fRaw,
+      _q: normalizeSearch(`${fRaw.sci} ${fRaw.zhHK} ${fRaw.zhSZ} ${(fRaw.apgList || []).join(' ')} ${(fRaw.apgZhList || []).join(' ')}`),
+    };
+    const pos = state.families.findIndex((x) => x.id === fObj.id);
+    if (pos >= 0) state.families[pos] = fObj;
+    else state.families.push(fObj);
+    state.famById.set(fObj.id, fObj);
+  }
+
+  // 3. Merge KFBG fern genera index (96 genera)
+  for (const gRaw of kfbg.generaIndex || []) {
+    const gObj = {
+      ...gRaw,
+      _q: normalizeSearch(`${gRaw.sci} ${gRaw.zhHK} ${gRaw.zhSZ} ${gRaw.apg || ''} ${gRaw.apgZh || ''}`),
+    };
+    const pos = state.genera.findIndex((x) => x.id === gObj.id);
+    if (pos >= 0) state.genera[pos] = gObj;
+    else state.genera.push(gObj);
+    state.genById.set(gObj.id, gObj);
+  }
+
+  // 4. Merge KFBG fern species index (220 matched FOHK + 26 new KFBG species)
+  for (const sRaw of kfbg.speciesIndex || []) {
+    const sObj = {
+      ...sRaw,
+      _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.zhSZ} ${sRaw.en} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${(sRaw.syns || []).join(' ')}`),
+      _trSet: new Set(sRaw.tr || []),
+    };
+    const pos = state.species.findIndex((x) => x.id === sObj.id);
+    if (pos >= 0) state.species[pos] = sObj;
+    else state.species.push(sObj);
+    state.spById.set(sObj.id, sObj);
+  }
+
+  // 5. Merge fern_* trait IDs for the remaining non-KFBG FOHK ferns
+  for (const [sid, tids] of Object.entries(kfbg.extraFernTraits || {})) {
+    const sp = state.spById.get(sid);
+    if (sp && Array.isArray(tids)) {
+      const merged = Array.from(new Set([...(sp.tr || []), ...tids]));
+      sp.tr = merged;
+      sp._trSet = new Set(merged);
+    }
+  }
+
+  // 6. Overlay already-loaded lazy caches if user unlocked mid-session
+  if (state.familiesDetail && kfbg.familiesDetail) {
+    Object.assign(state.familiesDetail, kfbg.familiesDetail);
+  }
+  if (state.generaDetail && kfbg.generaDetail) {
+    Object.assign(state.generaDetail, kfbg.generaDetail);
+  }
+  if (state.topKeys && kfbg.fernTopKey) {
+    state.topKeys.ferns = kfbg.fernTopKey;
+  }
+  if (state.familyGuides && kfbg.familyGuides) {
+    Object.assign(state.familyGuides.families, kfbg.familyGuides.families || {});
+    Object.assign(state.familyGuides.genera, kfbg.familyGuides.genera || {});
+  }
+  if (state.apg4Map && kfbg.apg4Rows?.length) {
+    const existingIds = new Set(state.apg4Map.rows.map((r) => r.fid));
+    for (const r of kfbg.apg4Rows) {
+      if (!existingIds.has(r.fid)) state.apg4Map.rows.push(r);
+    }
+    state.apg4Map.totalFamilies = state.apg4Map.rows.length;
+  }
+  // Clear species chunks cache so KFBG details load cleanly via overlay
+  state.speciesChunks.clear();
+  return true;
+}
+
+export async function getFamilyDetail(id) {
+  if (!state.familiesDetail) {
+    state.familiesDetail = await fetch('./data/families.json').then((r) => r.json());
+    if (state.vaultKfbg?.familiesDetail) {
+      Object.assign(state.familiesDetail, state.vaultKfbg.familiesDetail);
+    }
+  }
+  return state.familiesDetail[id] || null;
+}
+
+export async function getGenusDetail(id) {
+  if (!state.generaDetail) {
+    state.generaDetail = await fetch('./data/genera.json').then((r) => r.json());
+    if (state.vaultKfbg?.generaDetail) {
+      Object.assign(state.generaDetail, state.vaultKfbg.generaDetail);
+    }
+  }
+  return state.generaDetail[id] || null;
+}
+
+export async function getTopKeys() {
+  if (!state.topKeys) {
+    state.topKeys = await fetch('./data/top_keys.json').then((r) => r.json());
+    if (state.vaultKfbg?.fernTopKey) {
+      state.topKeys.ferns = state.vaultKfbg.fernTopKey;
+    }
+  }
+  return state.topKeys;
+}
+
+export async function getFamilyGuides() {
+  if (!state.familyGuides) {
+    state.familyGuides = await fetch('./data/family_guides.json').then((r) => r.json());
+    if (state.vaultKfbg?.familyGuides) {
+      Object.assign(state.familyGuides.families, state.vaultKfbg.familyGuides.families || {});
+      Object.assign(state.familyGuides.genera, state.vaultKfbg.familyGuides.genera || {});
+    }
+  }
+  return state.familyGuides;
+}
+
+export async function getApg4Map() {
+  if (!state.apg4Map) {
+    state.apg4Map = await fetch('./data/apg4_map.json').then((r) => r.json());
+    if (state.vaultKfbg?.apg4Rows?.length) {
+      const existingIds = new Set(state.apg4Map.rows.map((r) => r.fid));
+      for (const r of state.vaultKfbg.apg4Rows) {
+        if (!existingIds.has(r.fid)) state.apg4Map.rows.push(r);
+      }
+      state.apg4Map.totalFamilies = state.apg4Map.rows.length;
+    }
+  }
+  return state.apg4Map;
+}
+
+export async function getBotanicalDict() {
+  if (!isVaultUnlocked()) return null;
+  if (!state.botanicalDict) {
+    const raw = await decryptVaultAsset('./data/vault_en_dict.enc');
+    if (!raw) return null;
+    const byKey = new Map();
+    const entries = (raw.entries || []).map((e) => {
+      const k = e.t.toLowerCase();
+      const rec = {
+        ...e,
+        _k: k,
+        _q: `${k} ${(e.a || []).join(' ').toLowerCase()} ${normalizeSearch(e.zh || '')}`,
+        _d: (e.defs || []).map((x) => x.d.toLowerCase()).join(' '),
+      };
+      if (!byKey.has(k)) byKey.set(k, rec);
+      for (const al of e.a || []) {
+        const ak = al.toLowerCase();
+        if (ak && !byKey.has(ak)) byKey.set(ak, rec);
+      }
+      return rec;
+    });
+    state.botanicalDict = { ...raw, entries };
+    state.dictByKey = byKey;
+  }
+  return state.botanicalDict;
+}
+
+/** Inflection-aware O(1) lookup for an English botanical word (e.g. stipules -> stipule, petioles -> petiole). */
+export function lookupDictEntry(rawWord) {
+  if (!state.dictByKey || !rawWord) return null;
+  const w = String(rawWord).trim().toLowerCase().replace(/^[^a-z]+|[^a-z]+$/g, '');
+  if (!w) return null;
+  const map = state.dictByKey;
+  if (map.has(w)) return map.get(w);
+
+  // Common English & Latin botanical inflection fallbacks
+  const cands = [];
+  if (w.endsWith('ies') && w.length > 4) cands.push(w.slice(0, -3) + 'y');
+  if (w.endsWith('ae') && w.length > 3) cands.push(w.slice(0, -1));
+  if (w.endsWith('es') && w.length > 4) {
+    cands.push(w.slice(0, -2));
+    cands.push(w.slice(0, -1));
+  }
+  if (w.endsWith('s') && w.length > 3) cands.push(w.slice(0, -1));
+  if (w.endsWith('i') && w.length > 3) cands.push(w.slice(0, -1) + 'us');
+  if (w.endsWith('a') && w.length > 4) cands.push(w.slice(0, -1) + 'um');
+  if (w.endsWith('ed') && w.length > 4) {
+    cands.push(w.slice(0, -2));
+    cands.push(w.slice(0, -1));
+  }
+  if (w.endsWith('ing') && w.length > 5) {
+    cands.push(w.slice(0, -3));
+    cands.push(w.slice(0, -3) + 'e');
+  }
+  if (w.endsWith('ly') && w.length > 4) {
+    cands.push(w.slice(0, -2));
+    if (w.endsWith('ally')) cands.push(w.slice(0, -2));
+    if (w.endsWith('ily')) cands.push(w.slice(0, -3) + 'y');
+  }
+  if (w.includes('-')) cands.push(w.replace(/-/g, ' '));
+  for (const c of cands) {
+    if (map.has(c)) return map.get(c);
+  }
+  return null;
+}
+
+// ---------------- Botanical Latin Etymology & Flower Lore Engine (v3.4.0) ----------------
+export async function getLatinDict() {
+  if (!isVaultUnlocked()) return null;
+  if (!state.latinDict) {
+    const raw = await decryptVaultAsset('./data/vault_latin_dict.enc');
+    if (!raw) return null;
+    const byKey = new Map();
+    const entries = (raw.entries || []).map((e) => {
+      const k = e.t.toLowerCase();
+      const rec = {
+        ...e,
+        _k: k,
+        _q: `${k} ${(e.v || []).join(' ').toLowerCase()} ${(e.p || '').toLowerCase()}`,
+        _d: (e.defs || []).map((x) => x.d.toLowerCase()).join(' '),
+      };
+      // Exact headword always takes priority over variant alias
+      byKey.set(k, rec);
+      return rec;
+    });
+    for (const rec of entries) {
+      for (const v of rec.v || []) {
+        const vk = v.toLowerCase();
+        if (vk && !byKey.has(vk)) byKey.set(vk, rec);
+      }
+    }
+
+    const loreBySci = new Map();
+    const loreByGenus = new Map();
+    const lore = (raw.lore || []).map((item) => {
+      const sciL = (item.sci || '').toLowerCase().trim();
+      const rec = {
+        ...item,
+        _k: sciL,
+        _q: `${sciL} ${(item.cn || []).join(' ').toLowerCase()} ${(item.m || '').toLowerCase()} ${(item.f || '').toLowerCase()}`,
+      };
+      if (sciL && !loreBySci.has(sciL)) loreBySci.set(sciL, rec);
+      const firstWord = sciL.split(/\s+/)[0];
+      if (firstWord && firstWord.length >= 3) {
+        if (!loreByGenus.has(firstWord)) loreByGenus.set(firstWord, []);
+        loreByGenus.get(firstWord).push(rec);
+      }
+      return rec;
+    });
+
+    state.latinDict = { ...raw, entries, lore };
+    state.latinByKey = byKey;
+    state.flowerLoreBySci = loreBySci;
+    state.flowerLoreByGenus = loreByGenus;
+  }
+  return state.latinDict;
+}
+
+/**
+ * Evidence-only lookup in latin_dict.json (4 authoritative reference PDFs).
+ * Supports exact headword, gender variants, and standard Latin declension endings
+ * (-a/-us/-um, -e/-is, -ra/-rum/-er, -ii/-i). Never fabricates meanings.
+ */
+export function lookupLatinEntry(rawWord) {
+  if (!state.latinByKey || !rawWord) return null;
+  const raw = String(rawWord).trim().toLowerCase();
+  const map = state.latinByKey;
+  if (map.has(raw)) return map.get(raw);
+  const w = raw.replace(/^[^a-z-]+|[^a-z-]+$/g, '');
+  if (!w) return null;
+  if (map.has(w)) return map.get(w);
+
+  const cands = [];
+  if (w.endsWith('a') && w.length > 3) {
+    const stem = w.slice(0, -1);
+    cands.push(stem + 'us', stem + 'um', stem + 'is');
+    if (w.endsWith('ra') && w.length > 4) cands.push(w.slice(0, -2) + 'er');
+  } else if (w.endsWith('um') && w.length > 4) {
+    const stem = w.slice(0, -2);
+    cands.push(stem + 'us', stem + 'a', stem + 'is');
+    if (w.endsWith('rum') && w.length > 5) cands.push(w.slice(0, -3) + 'er');
+  } else if (w.endsWith('e') && w.length > 3) {
+    cands.push(w.slice(0, -1) + 'is', w.slice(0, -1) + 'us');
+  } else if (w.endsWith('is') && w.length > 4) {
+    cands.push(w.slice(0, -2) + 'us', w.slice(0, -2) + 'e');
+  } else if (w.endsWith('us') && w.length > 4) {
+    cands.push(w.slice(0, -2) + 'a', w.slice(0, -2) + 'um', w.slice(0, -2) + 'is');
+  }
+  if (w.endsWith('ii') && w.length > 4) cands.push(w.slice(0, -1), w.slice(0, -2) + 'iae');
+  else if (w.endsWith('i') && w.length > 4) cands.push(w + 'i', w.slice(0, -1) + 'us');
+  else if (w.endsWith('ae') && w.length > 4) cands.push(w.slice(0, -1), w.slice(0, -2) + 'ii');
+  if (w.endsWith('ense') && w.length > 6) cands.push(w.slice(0, -1) + 'is');
+  if (w.endsWith('ensis') && w.length > 7) cands.push(w.slice(0, -2) + 'e');
+
+  for (const c of cands) {
+    if (map.has(c)) return map.get(c);
+  }
+  return null;
+}
+
+/** Resolve a botanical family name (e.g. Moraceae -> Morus, Melastomataceae -> Melastoma, Orchidaceae -> Orchis) to its dictionary type-genus entry. */
+function resolveFamilyTypeGenus(famSci) {
+  const fl = (famSci || '').trim().toLowerCase();
+  const map = state.latinByKey;
+  if (!map || !fl) return null;
+
+  // 1. Direct entry (e.g. Gramineae, Compositae, Leguminosae, Palmae, Cruciferae, Labiatae, Umbelliferae)
+  if (map.has(fl)) return { token: famSci, entry: map.get(fl), direct: true };
+
+  if (!fl.endsWith('aceae')) return null;
+  const stem = fl.slice(0, -5); // e.g. 'mor', 'melastomat', 'orchid', 'polypodi', 'adiant', 'fab'
+  const cands = [];
+
+  // Special Greek/Latin consonant stems first (e.g. Melastomataceae -> Melastoma, Orchidaceae -> Orchis, Juglandaceae -> Juglans)
+  if (stem.endsWith('mat')) cands.push(stem.slice(0, -1));
+  if (stem.endsWith('id')) cands.push(stem.slice(0, -1) + 's', stem.slice(0, -2) + 'is');
+  if (stem.endsWith('in')) cands.push(stem.slice(0, -1) + 's', stem + 'e', stem + 'a', stem + 'us');
+  if (stem.endsWith('and')) cands.push(stem.slice(0, -1) + 's');
+  if (stem.endsWith('nt')) cands.push(stem.slice(0, -1) + 's');
+  if (stem.endsWith('od')) cands.push(stem.slice(0, -1) + 's');
+  if (stem.endsWith('it')) cands.push(stem.slice(0, -1) + 'is');
+  if (stem.endsWith('at')) cands.push(stem.slice(0, -1));
+  if (stem.endsWith('i')) cands.push(stem + 'um', stem + 'a', stem + 'us', stem + 's');
+
+  // Standard Latin nominative endings from stem
+  cands.push(stem, stem + 'a', stem + 'us', stem + 'um', stem + 'is', stem + 'ia', stem + 'es', stem + 'e', stem + 'on', stem + 'o', stem + 'as');
+  // Special classical family bases where stem drops 'e' or 'i' (e.g. Theaceae -> Thea, Cactaceae -> Cactus)
+  if (stem === 'the') cands.unshift('thea');
+  if (stem === 'po') cands.unshift('poa');
+  if (stem === 'cycad') cands.unshift('cycas');
+  if (stem === 'styrac') cands.unshift('styrax');
+  if (stem === 'salic') cands.unshift('salix');
+  if (stem === 'eric') cands.unshift('erica');
+  if (stem === 'ar') cands.unshift('arum');
+  if (stem === 'irid') cands.unshift('iris');
+  if (stem === 'tax') cands.unshift('taxus');
+  if (stem === 'pin') cands.unshift('pinus');
+  if (stem === 'ros') cands.unshift('rosa');
+  if (stem === 'vit') cands.unshift('vitis');
+  if (stem === 'rut') cands.unshift('ruta');
+  if (stem === 'mor') cands.unshift('morus');
+  if (stem === 'fag') cands.unshift('fagus');
+  if (stem === 'laur') cands.unshift('laurus');
+  if (stem === 'myrt') cands.unshift('myrtus');
+  if (stem === 'apocyn') cands.unshift('apocynum');
+  if (stem === 'rubi') cands.unshift('rubia');
+  if (stem === 'fab') cands.unshift('faba');
+  if (stem === 'aster') cands.unshift('aster');
+  if (stem === 'adiant') cands.unshift('adiantum');
+  if (stem === 'pterid') cands.unshift('pteris');
+  if (stem === 'aspleni') cands.unshift('asplenium');
+  if (stem === 'polypodi') cands.unshift('polypodium');
+  if (stem === 'blechn') cands.unshift('blechnum');
+  if (stem === 'dryopterid') cands.unshift('dryopteris');
+  if (stem === 'thelypterid') cands.unshift('thelypteris');
+  if (stem === 'nephrolepid') cands.unshift('nephrolepis');
+  if (stem === 'athyri') cands.unshift('athyrium');
+  if (stem === 'davalli') cands.unshift('davallia');
+  if (stem === 'cyathe') cands.unshift('cyathea');
+  if (stem === 'gleicheni') cands.unshift('gleichenia');
+  if (stem === 'lygodi') cands.unshift('lygodium');
+  if (stem === 'selaginell') cands.unshift('selaginella');
+  if (stem === 'lycopodi') cands.unshift('lycopodium');
+  if (stem === 'equiset') cands.unshift('equisetum');
+  if (stem === 'psilot') cands.unshift('psilotum');
+  if (stem === 'osmund') cands.unshift('osmunda');
+
+  for (const c of cands) {
+    if (c.length < 2) continue;
+    const hit = map.get(c);
+    // Prefer capitalized Genus headword when resolving a family type genus!
+    if (hit && hit.t[0] === hit.t[0].toUpperCase()) {
+      return { token: hit.t, entry: hit, direct: false };
+    }
+  }
+  for (const c of cands) {
+    if (c.length < 3) continue;
+    const hit = map.get(c);
+    if (hit) return { token: hit.t, entry: hit, direct: false };
+  }
+  return null;
+}
+
+/**
+ * Deconstruct a Family, Genus, or Species scientific name into verified Latin dictionary entries
+ * + any matched flower symbolism/folklore from 'The Complete Language of Flowers'.
+ * Strictly evidence-only: returns entry: null for any component absent from the 4 reference books.
+ */
+export function explainLatinName(rank, sciRaw) {
+  const sci = (sciRaw || '').trim();
+  if (!sci || !state.latinByKey) return { parts: [], lore: null, loreMatch: '' };
+
+  const parts = [];
+  let lore = null;
+  let loreMatch = '';
+
+  if (rank === 'family') {
+    const cleanFam = sci.split(/\s+/)[0];
+    const resolved = resolveFamilyTypeGenus(cleanFam);
+    if (resolved?.direct) {
+      parts.push({ role: '科名（Family）', token: cleanFam, entry: resolved.entry });
+    } else {
+      parts.push({
+        role: '模式屬詞根（Type Genus）',
+        token: resolved ? resolved.token : cleanFam.replace(/aceae$/i, ''),
+        entry: resolved ? resolved.entry : null,
+      });
+      if (/aceae$/i.test(cleanFam)) {
+        const sufEntry = state.latinByKey.get('-aceae') || state.latinByKey.get('aceae') || null;
+        parts.push({
+          role: '科名標準後綴（Suffix）',
+          token: '-aceae',
+          entry: sufEntry,
+          note: sufEntry ? '' : '植物分類學規定科名以模式屬詞幹加拉丁後綴 -aceae 構成。',
+        });
+      }
+    }
+    return { parts, lore: null, loreMatch: '' };
+  }
+
+  // Clean out hybrid '×' marker when tokenizing
+  const tokens = sci.replace(/^[×x]\s+/i, '').split(/\s+/).filter(Boolean);
+  const genus = tokens[0] || '';
+
+  if (rank === 'genus') {
+    if (genus) {
+      parts.push({ role: '屬名（Genus）', token: genus, entry: lookupLatinEntry(genus) });
+      const gKey = genus.toLowerCase();
+      if (state.flowerLoreBySci?.has(gKey)) {
+        lore = state.flowerLoreBySci.get(gKey);
+        loreMatch = 'genus-exact';
+      } else if (state.flowerLoreByGenus?.has(gKey)) {
+        lore = state.flowerLoreByGenus.get(gKey)[0];
+        loreMatch = 'genus-example';
+      }
+    }
+    return { parts, lore, loreMatch };
+  }
+
+  // Species (binomial + optional subsp./var./f.)
+  if (genus) {
+    parts.push({ role: '屬名（Genus）', token: genus, entry: lookupLatinEntry(genus) });
+  }
+  // Find specific epithet (skip hybrid × between genus & epithet)
+  let epIdx = 1;
+  if (tokens[epIdx] === '×' || tokens[epIdx] === 'x') epIdx += 1;
+  const epithet = tokens[epIdx] && /^[a-z][a-z-]+$/.test(tokens[epIdx]) ? tokens[epIdx] : '';
+  if (epithet) {
+    const epEntry = lookupLatinEntry(epithet);
+    parts.push({ role: '種加詞（Specific Epithet）', token: epithet, entry: epEntry });
+    // If compound hyphenated epithet (e.g. 'filix-mas' or 'rosa-sinensis') had no whole entry, check parts
+    if (!epEntry && epithet.includes('-')) {
+      for (const seg of epithet.split('-')) {
+        if (seg.length >= 2) {
+          const segHit = lookupLatinEntry(seg);
+          if (segHit) parts.push({ role: '複合詞根（Component）', token: seg, entry: segHit });
+        }
+      }
+    }
+  }
+
+  // Check for infraspecific rank (var., subsp., ssp., f.)
+  for (let i = epIdx + 1; i < tokens.length - 1; i++) {
+    const rk = tokens[i].toLowerCase();
+    if (rk === 'var.' || rk === 'subsp.' || rk === 'ssp.' || rk === 'f.') {
+      const infra = tokens[i + 1];
+      if (infra && /^[a-z][a-z-]+$/.test(infra) && infra !== epithet) {
+        parts.push({ role: `種下加詞（${tokens[i]}）`, token: infra, entry: lookupLatinEntry(infra) });
+      }
+      break;
+    }
+  }
+
+  // Match flower symbolism/folklore from 'The Complete Language of Flowers'
+  const biKey = `${genus} ${epithet}`.trim().toLowerCase();
+  const gKey = genus.toLowerCase();
+  if (biKey && state.flowerLoreBySci?.has(biKey)) {
+    lore = state.flowerLoreBySci.get(biKey);
+    loreMatch = 'species';
+  } else if (gKey && state.flowerLoreBySci?.has(gKey)) {
+    lore = state.flowerLoreBySci.get(gKey);
+    loreMatch = 'genus';
+  } else if (gKey && state.flowerLoreByGenus?.has(gKey)) {
+    lore = state.flowerLoreByGenus.get(gKey)[0];
+    loreMatch = 'genus-related';
+  }
+
+  return { parts, lore, loreMatch };
+}
+
+export async function getSpeciesDetail(id) {
+  if (state.vaultKfbg?.speciesDetail?.[id]) {
+    return state.vaultKfbg.speciesDetail[id];
+  }
+  const spIdx = state.spById.get(id);
+  if (!spIdx) return null;
+  const c = spIdx.c;
+  if (!state.speciesChunks.has(c)) {
+    const chunk = await fetch(`./data/species_chunks/sp_${c}.json`).then((r) => r.json());
+    state.speciesChunks.set(c, chunk);
+  }
+  return state.speciesChunks.get(c)[id] || null;
+}
+
+// ---------------- Safe iOS/Android PWA In-App Update Helpers (v3.3.2) ----------------
+/**
+ * Probes the server for a newer meta.json bypassing all SW and HTTP caches.
+ * Returns { hasUpdate, localAppVer, remoteAppVer, localVer, remoteVer, offline }.
+ */
+export async function checkForAppUpdate() {
+  const localAppVer = state.meta?.appVersion || '';
+  const localVer = state.meta?.version || '';
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { hasUpdate: false, offline: true, authRequired: false, localAppVer, localVer };
+  }
+  try {
+    const res = await fetch(`./data/meta.json?_t=${Date.now()}`, { cache: 'no-store' });
+    // Detect Cloudflare Zero Trust Access login redirect (302 -> *.cloudflareaccess.com or HTML gate)
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const crossOrigin = res.url && new URL(res.url).origin !== location.origin;
+    if (res.status === 401 || res.status === 403 || crossOrigin || ct.includes('text/html')) {
+      return { hasUpdate: false, offline: false, authRequired: true, localAppVer, localVer };
+    }
+    if (!res.ok) return { hasUpdate: false, offline: true, authRequired: false, localAppVer, localVer };
+    const remote = await res.json();
+    if (!remote || typeof remote !== 'object' || !remote.version) {
+      return { hasUpdate: false, offline: false, authRequired: true, localAppVer, localVer };
+    }
+    const remoteAppVer = remote?.appVersion || '';
+    const remoteVer = remote?.version || '';
+    const hasUpdate = Boolean(
+      (remoteAppVer && localAppVer && remoteAppVer !== localAppVer) ||
+      (remoteVer && localVer && remoteVer !== localVer)
+    );
+    return { hasUpdate, offline: false, authRequired: false, localAppVer, remoteAppVer, localVer, remoteVer };
+  } catch (_) {
+    return { hasUpdate: false, offline: true, authRequired: false, localAppVer, localVer };
+  }
+}
+
+/**
+ * Safely updates the PWA shell & compiled flora caches WITHOUT EVER deleting
+ * localStorage (tags, bookmarks, seen, photoLog, notes) or IndexedDB (sightings, photos, fieldNotes)!
+ * Designed specifically so iPhone Home Screen PWA users never need to delete & re-add the icon.
+ */
+export async function performSafeAppUpdate() {
+  // 0. Safety pre-flight: ensure remote host is reachable AND authenticated (valid JSON, not Access login HTML)
+  //    BEFORE touching caches/SW!
+  try {
+    const probe = await fetch(`./data/meta.json?_t=${Date.now()}`, { cache: 'no-store' });
+    const ct = (probe.headers.get('content-type') || '').toLowerCase();
+    const crossOrigin = probe.url && new URL(probe.url).origin !== location.origin;
+    if (probe.status === 401 || probe.status === 403 || crossOrigin || ct.includes('text/html')) {
+      showToast('🔐 Cloudflare 門禁登入已過期，請先重新驗證登入再更新（已保留所有離線資料）', 3600);
+      return false;
+    }
+    if (!probe || !probe.ok) {
+      showToast('⚠️ 遠端伺服器離線或已停用（HTTP ' + (probe?.status || 'ERR') + '），已安全保留現有離線快取', 3200);
+      return false;
+    }
+    const j = await probe.json();
+    if (!j || !j.version) {
+      showToast('🔐 遠端驗證未完成，已安全保留現有離線快取', 3200);
+      return false;
+    }
+  } catch (_) {
+    showToast('📡 無法連線伺服器，已安全保留現有離線快取', 3000);
+    return false;
+  }
+
+  // 1. Clear ONLY app/flora Cache Storage buckets (never touch localStorage, IndexedDB, or map tiles)
+  if (typeof caches !== 'undefined') {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith('hk-flora-v'))
+          .map((k) => caches.delete(k))
+      );
+    } catch (_) {}
+  }
+
+  // 2. Ask any waiting Service Worker to activate, or unregister stale SW so fresh sw.js registers on reload
+  if ('serviceWorker' in navigator) {
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      for (const reg of regs) {
+        if (reg.waiting) {
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        }
+        await reg.unregister();
+      }
+    } catch (_) {}
+  }
+
+  // 3. Force iOS Safari / Android PWA cache-busting reload preserving current hash route
+  //    (NEVER writes to or touches localStorage / IndexedDB — 100% zero-risk to user data!)
+  const base = `${location.origin}${location.pathname}`;
+  const hash = location.hash || '#/browse';
+  location.replace(`${base}?_u=${Date.now()}${hash}`);
+}

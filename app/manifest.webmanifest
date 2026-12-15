@@ -1,0 +1,20 @@
+{
+  "name": "港深植物誌 · Hong Kong Field Flora",
+  "short_name": "香港植物誌",
+  "description": "以香港植物為主的中英對照辨認圖鑑：科屬種查詢、器官特徵篩選、植物術語詞典、互動檢索表、閃卡測驗與行山植物地圖。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F7F5EE",
+  "theme_color": "#1E4D3B",
+  "lang": "zh-HK",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
