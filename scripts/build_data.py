@@ -51,6 +51,7 @@ from fern_excel_enricher import (  # noqa: E402
     prepare_fern_enrichment,
 )
 from hk_trees_ocr_parser import norm_latin_key as norm_hktree_sci, parse_hk_trees  # noqa: E402
+from cn_flora_ocr_parser import parse_all_cn_flora  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -2920,6 +2921,184 @@ def main() -> None:
         f"{len(hktree_sp_overlay)} matched existing sps + {len(hktree_new_sp_index)} new ornamental sps!"
     )
 
+    # --- Parse & Match 3 Chinese Vascular Plant Authorities (Tree + Dict + Flora) into vault_cn_flora.enc ---
+    cn_raw = parse_all_cn_flora(REF_DIR, workers=4)
+    cn_fam_merged: dict[str, dict[str, Any]] = {}
+    cn_gen_merged: dict[str, dict[str, Any]] = {}
+
+    for bkey in ("tree", "dict", "flora"):
+        for fk_low, frec in cn_raw[bkey]["families"].items():
+            fk = norm_family_key(frec.get("sci") or fk_low)
+            if not fk or not fk.endswith("aceae") or len(fk) < 7:
+                continue
+            slot = cn_fam_merged.setdefault(fk, {"sci": frec["sci"], "zh": "", "books": {}})
+            # Prefer cleanest Chinese family name (flora > dict > tree)
+            if frec.get("zh") and (not slot["zh"] or bkey in ("flora", "dict")):
+                slot["zh"] = frec["zh"]
+            entry = {"p": frec.get("page", 0), "d": frec.get("desc", "")}
+            if bkey == "flora" and frec.get("keyText"):
+                entry["k"] = frec["keyText"]
+            slot["books"][bkey] = entry
+
+        for gk_low, grec in cn_raw[bkey]["genera"].items():
+            gk = norm_genus_key(grec.get("sci") or gk_low)
+            if not gk or len(gk) < 3 or gk.endswith("aceae"):
+                continue
+            slot = cn_gen_merged.setdefault(gk, {"sci": grec["sci"], "zh": "", "famSci": "", "books": {}})
+            if grec.get("zh") and (not slot["zh"] or bkey in ("flora", "dict")):
+                slot["zh"] = grec["zh"]
+            if grec.get("famSci") and not slot["famSci"]:
+                slot["famSci"] = grec["famSci"]
+            slot["books"][bkey] = {"p": grec.get("page", 0), "d": grec.get("desc", "")}
+
+    cn_fam_info_by_id: dict[str, dict[str, Any]] = {}
+    cn_new_fams_idx: list[dict[str, Any]] = []
+    cn_new_fams_det: dict[str, dict[str, Any]] = {}
+    cn_fam_key_to_id = dict(fam_key_to_id)
+
+    for fk, slot in sorted(cn_fam_merged.items()):
+        fid = cn_fam_key_to_id.get(fk)
+        if fid:
+            cn_fam_info_by_id[fid] = slot["books"]
+        else:
+            fid = f"F_{fk}"
+            cn_fam_key_to_id[fk] = fid
+            cn_fam_info_by_id[fid] = slot["books"]
+            has_k = 1 if slot["books"].get("flora", {}).get("k") else 0
+            cn_new_fams_idx.append({
+                "id": fid,
+                "hk": 0,
+                "sci": slot["sci"],
+                "zhHK": "",
+                "zhSZ": slot["zh"],
+                "src": "cn",
+                "gCnt": 0,
+                "sCnt": 0,
+                "hasKey": has_k,
+                "core": 0,
+                "apgList": [slot["sci"]],
+                "apgZhList": [slot["zh"]] if slot["zh"] else [],
+                "apgDiff": 0,
+                "tr": [],
+                "hasCnFlora": 1,
+            })
+            cn_new_fams_det[fid] = {
+                "id": fid,
+                "isHK": False,
+                "sci": slot["sci"],
+                "zhHK": "",
+                "zhSZ": slot["zh"],
+                "src": "cn",
+                "genera": [],
+                "fohk": None,
+                "fosz": None,
+                "traits": [],
+                "traitSnippets": {},
+                "indOrgans": {},
+                "keyEn": [],
+                "keyZh": [],
+            }
+
+    # Also cross-link FOHK families whose old family name was merged in APG IV (e.g. Bombacaceae -> Malvaceae, Caesalpiniaceae -> Fabaceae)!
+    apg_by_fid = {r["fid"]: r for r in apg4_rows_out}
+    for fid in families:
+        if fid in cn_fam_info_by_id:
+            continue
+        ar = apg_by_fid.get(fid)
+        targets = ar.get("targets") if ar else None
+        if targets:
+            for tgt in targets:
+                apg_fk = norm_family_key(tgt.get("apgSci", ""))
+                if apg_fk in cn_fam_merged:
+                    cn_fam_info_by_id[fid] = {**cn_fam_merged[apg_fk]["books"], "apgAlias": cn_fam_merged[apg_fk]["sci"]}
+                    break
+
+    cn_gen_info_by_id: dict[str, dict[str, Any]] = {}
+    cn_new_gens_idx: list[dict[str, Any]] = []
+    cn_new_gens_det: dict[str, dict[str, Any]] = {}
+    cn_new_fam_gen_cnt: Counter = Counter()
+
+    for gk, slot in sorted(cn_gen_merged.items()):
+        gid = gen_key_to_id.get(gk)
+        if gid:
+            cn_gen_info_by_id[gid] = slot["books"]
+        else:
+            gid = f"G_{gk}"
+            fk = norm_family_key(slot["famSci"]) if slot["famSci"] else ""
+            fid = cn_fam_key_to_id.get(fk, "")
+            cn_gen_info_by_id[gid] = slot["books"]
+            if fid in cn_new_fams_det:
+                cn_new_fams_det[fid]["genera"].append(gid)
+                cn_new_fam_gen_cnt[fid] += 1
+            cn_new_gens_idx.append({
+                "id": gid,
+                "hk": 0,
+                "fid": fid,
+                "sci": slot["sci"],
+                "zhHK": "",
+                "zhSZ": slot["zh"],
+                "src": "cn",
+                "sCnt": 0,
+                "hasKey": 0,
+                "core": 0,
+                "apg": slot["famSci"] or "",
+                "apgZh": "",
+                "apgDiff": 0,
+                "tr": [],
+                "hasCnFlora": 1,
+            })
+            cn_new_gens_det[gid] = {
+                "id": gid,
+                "isHK": False,
+                "familyId": fid,
+                "sci": slot["sci"],
+                "zhHK": "",
+                "zhSZ": slot["zh"],
+                "src": "cn",
+                "species": [],
+                "fohk": None,
+                "fosz": None,
+                "traits": [],
+                "traitSnippets": {},
+                "indOrgans": {},
+                "keyEn": [],
+                "keyZh": [],
+            }
+
+    for nf in cn_new_fams_idx:
+        nf["gCnt"] = cn_new_fam_gen_cnt.get(nf["id"], 0)
+
+    cn_hk_fam_cov = sum(1 for f in families.values() if f["isHK"] and f["id"] in cn_fam_info_by_id)
+    cn_hk_gen_cov = sum(1 for g in genera.values() if g["isHK"] and g["id"] in cn_gen_info_by_id)
+    vault_cn_flora_payload = {
+        "version": "1.0",
+        "sources": {
+            "tree": "《中國維管植物生命之樹》（陳之端等著 · 科學出版社）",
+            "dict": "《中國維管植物科屬詞典》（李德銖主編 · 科學出版社）",
+            "flora": "《中國維管植物科屬誌》（李德銖主編 · 科學出版社）",
+        },
+        "stats": {
+            **cn_raw["stats"],
+            "totalFamilies": len(cn_fam_info_by_id),
+            "totalGenera": len(cn_gen_info_by_id),
+            "hkFamiliesCovered": cn_hk_fam_cov,
+            "hkGeneraCovered": cn_hk_gen_cov,
+            "newFamilies": len(cn_new_fams_idx),
+            "newGenera": len(cn_new_gens_idx),
+        },
+        "familyInfo": cn_fam_info_by_id,
+        "genusInfo": cn_gen_info_by_id,
+        "newFamiliesIndex": cn_new_fams_idx,
+        "newFamiliesDetail": cn_new_fams_det,
+        "newGeneraIndex": cn_new_gens_idx,
+        "newGeneraDetail": cn_new_gens_det,
+    }
+    print(
+        f"      CN Vascular Flora (3 books) matched: HK {cn_hk_fam_cov} fams / {cn_hk_gen_cov} gens + "
+        f"{len(cn_new_fams_idx)} China-only fams / {len(cn_new_gens_idx)} China-only gens! "
+        f"(Keys: {cn_raw['stats']['floraKeys']} families)"
+    )
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
         "version": "1.1",
@@ -2942,6 +3121,13 @@ def main() -> None:
             "hkTreesGenera": len(hktree_gen_guides),
             "hkTreesSpecies": len(hktree_sp_overlay) + len(hktree_new_sp_index),
             "hkTreesNewSpecies": len(hktree_new_sp_index),
+            "cnFloraFamilies": len(cn_fam_info_by_id),
+            "cnFloraGenera": len(cn_gen_info_by_id),
+            "cnFloraHkFams": cn_hk_fam_cov,
+            "cnFloraHkGens": cn_hk_gen_cov,
+            "cnFloraNewFams": len(cn_new_fams_idx),
+            "cnFloraNewGens": len(cn_new_gens_idx),
+            "cnFloraKeys": cn_raw["stats"]["floraKeys"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3143,7 +3329,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.6.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.7.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3157,6 +3343,9 @@ def main() -> None:
     sizes["vault_hktrees.enc"] = encrypt_json_to_vault(
         vault_hktrees_payload, OUT_DIR / "vault_hktrees.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_cn_flora.enc"] = encrypt_json_to_vault(
+        vault_cn_flora_payload, OUT_DIR / "vault_cn_flora.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3169,7 +3358,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.6.0",
+        "appVersion": "3.7.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3202,6 +3391,7 @@ def main() -> None:
             "data/vault_en_dict.enc",
             "data/vault_latin_dict.enc",
             "data/vault_hktrees.enc",
+            "data/vault_cn_flora.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

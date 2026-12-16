@@ -59,6 +59,7 @@ export const state = {
   vaultUnlocked: false,
   vaultKfbg: null,
   vaultHkTrees: null,
+  vaultCnFlora: null,
   vaultStats: null,
   speciesChunks: new Map(),
 
@@ -968,6 +969,56 @@ export async function loadAndApplyKfbgVault() {
     } catch (_) {}
   }
 
+  // 5C. Decrypt & merge 3 Chinese Vascular Plant Authorities vault (vault_cn_flora.enc)
+  if (!state.vaultCnFlora) {
+    try {
+      const cnf = await decryptVaultAsset('./data/vault_cn_flora.enc');
+      if (cnf) {
+        state.vaultCnFlora = cnf;
+        // Tag matched existing HK/SZ families & genera with hasCnFlora / hasCnKey
+        for (const [fid, info] of Object.entries(cnf.familyInfo || {})) {
+          const fam = state.famById.get(fid);
+          if (fam) {
+            fam.hasCnFlora = 1;
+            if (info?.flora?.k) fam.hasCnKey = 1;
+          }
+        }
+        for (const gid of Object.keys(cnf.genusInfo || {})) {
+          const gen = state.genById.get(gid);
+          if (gen) gen.hasCnFlora = 1;
+        }
+        // Merge China-only families (hk: 0, src: 'cn') into in-memory index
+        for (const fRaw of cnf.newFamiliesIndex || []) {
+          if (state.famById.has(fRaw.id)) continue;
+          const fObj = {
+            ...fRaw,
+            hasCnKey: cnf.familyInfo?.[fRaw.id]?.flora?.k ? 1 : 0,
+            _q: normalizeSearch(`${fRaw.sci} ${fRaw.zhHK || ''} ${fRaw.zhSZ || ''} ${(fRaw.apgList || []).join(' ')} ${(fRaw.apgZhList || []).join(' ')}`),
+          };
+          state.families.push(fObj);
+          state.famById.set(fObj.id, fObj);
+        }
+        // Merge China-only genera (hk: 0, src: 'cn') into in-memory index
+        for (const gRaw of cnf.newGeneraIndex || []) {
+          if (state.genById.has(gRaw.id)) continue;
+          const gObj = {
+            ...gRaw,
+            _q: normalizeSearch(`${gRaw.sci} ${gRaw.zhHK || ''} ${gRaw.zhSZ || ''} ${gRaw.apg || ''} ${gRaw.apgZh || ''}`),
+          };
+          state.genera.push(gObj);
+          state.genById.set(gObj.id, gObj);
+        }
+        // If lazy detail caches are already in memory (mid-session unlock), attach new China-only details
+        if (state.familiesDetail && cnf.newFamiliesDetail) {
+          Object.assign(state.familiesDetail, cnf.newFamiliesDetail);
+        }
+        if (state.generaDetail && cnf.newGeneraDetail) {
+          Object.assign(state.generaDetail, cnf.newGeneraDetail);
+        }
+      }
+    } catch (_) {}
+  }
+
   // 6. Overlay already-loaded lazy caches if user unlocked mid-session
   if (state.familiesDetail && kfbg.familiesDetail) {
     Object.assign(state.familiesDetail, kfbg.familiesDetail);
@@ -1000,8 +1051,11 @@ export async function getFamilyDetail(id) {
     if (state.vaultKfbg?.familiesDetail) {
       Object.assign(state.familiesDetail, state.vaultKfbg.familiesDetail);
     }
+    if (state.vaultCnFlora?.newFamiliesDetail) {
+      Object.assign(state.familiesDetail, state.vaultCnFlora.newFamiliesDetail);
+    }
   }
-  return state.familiesDetail[id] || null;
+  return state.familiesDetail[id] || state.vaultCnFlora?.newFamiliesDetail?.[id] || null;
 }
 
 export async function getGenusDetail(id) {
@@ -1009,6 +1063,9 @@ export async function getGenusDetail(id) {
     state.generaDetail = await fetch('./data/genera.json').then((r) => r.json());
     if (state.vaultKfbg?.generaDetail) {
       Object.assign(state.generaDetail, state.vaultKfbg.generaDetail);
+    }
+    if (state.vaultCnFlora?.newGeneraDetail) {
+      Object.assign(state.generaDetail, state.vaultCnFlora.newGeneraDetail);
     }
     if (state.vaultHkTrees?.newSpeciesIndex) {
       for (const sRaw of state.vaultHkTrees.newSpeciesIndex) {
@@ -1020,7 +1077,14 @@ export async function getGenusDetail(id) {
       }
     }
   }
-  return state.generaDetail[id] || null;
+  return state.generaDetail[id] || state.vaultCnFlora?.newGeneraDetail?.[id] || null;
+}
+
+export function getCnFloraInfo(rank, id) {
+  if (!isVaultUnlocked() || !state.vaultCnFlora) return null;
+  if (rank === 'family') return state.vaultCnFlora.familyInfo?.[id] || null;
+  if (rank === 'genus') return state.vaultCnFlora.genusInfo?.[id] || null;
+  return null;
 }
 
 export function getHkTreeGuide(rank, id) {

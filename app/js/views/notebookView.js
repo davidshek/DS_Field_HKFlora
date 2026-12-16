@@ -643,7 +643,7 @@ export function openFieldNoteModal(initial = {}, onSaved = null) {
           await loadAndApplyKfbgVault();
           dlg.close();
           window.dispatchEvent(new CustomEvent('flora:vault-changed'));
-          showToast('🔓 已解鎖進階功能（KFBG 蕨類誌、台灣名、香港觀賞樹木彙編、術語詞典、拉丁詞源）！', 3400);
+          showToast('🔓 已解鎖進階功能（KFBG 蕨類誌、台灣名、香港觀賞樹木彙編、中國維管植物科屬三書、術語詞典、拉丁詞源）！', 3400);
           return;
         }
       }
@@ -1926,7 +1926,7 @@ function renderOfflineBackupTab(body, root) {
     } else {
       let cache = null;
       if (typeof caches !== 'undefined') {
-        try { cache = await caches.open('hk-flora-v13'); } catch (_) {}
+        try { cache = await caches.open('hk-flora-v14'); } catch (_) {}
       }
       let done = 0;
       for (const a of assets) {

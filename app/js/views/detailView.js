@@ -13,6 +13,7 @@ import {
   esc,
   explainLatinName,
   fmtZh,
+  getCnFloraInfo,
   getEffectivePhotoRecord,
   getFamilyDetail,
   getFamilyGuides,
@@ -232,8 +233,12 @@ export async function renderDetailView(root, rank, id, params) {
     ? renderTaxonFieldGuideCard(rank, detail, guideData, regKey)
     : renderSpeciesQuickIdCard(detail, photoRec, regKey);
   const vaultOpen = isVaultUnlocked();
+  const isCnOnly = detail.src === 'cn';
   const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
   const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
+  const cnFloraInfo = (vaultOpen && (rank === 'family' || rank === 'genus')) ? getCnFloraInfo(rank, id) : null;
+  const cnFloraHtml = cnFloraInfo ? renderCnFloraCard(rank, cnFloraInfo, regKey) : '';
+  const cnKeyHtml = (rank === 'family' && cnFloraInfo?.flora?.k) ? renderCnGenusKeyCard(cnFloraInfo.flora, cnFloraInfo.apgAlias, regKey) : '';
   const etymSci = (detail.sciShort || detail.sci || '').trim();
   const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
@@ -273,7 +278,7 @@ export async function renderDetailView(root, rank, id, params) {
           ${rank === 'species' ? `<button type="button" id="btn-seen" class="btn ${seen ? 'btn-primary' : ''}">${seen ? '✓ 已見過' : '○ 見過'}</button>` : ''}
           ${rank === 'species' ? `<button type="button" id="btn-known" class="btn ${known ? 'btn-known' : ''}">${known ? '🎓 已認得' : '○ 認得'}</button>` : ''}
           ${rank === 'species' ? `<button type="button" id="btn-cmp" class="btn ${inCmp ? 'btn-ochre' : 'btn-soft'}">${inCmp ? '✓ 已在對比' : '⚖️ 加入對比'}</button>` : ''}
-          ${(rank === 'family' || rank === 'genus') ? `<a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-soft">🔑 開啟檢索表</a>` : ''}
+          ${(rank === 'family' || rank === 'genus') && !isCnOnly ? `<a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-soft">🔑 開啟檢索表</a>` : ''}
           <button type="button" id="btn-add-sighting" class="btn btn-soft">📍 位置與相片 (${sightings.length})</button>
         </div>
       </div>
@@ -282,7 +287,7 @@ export async function renderDetailView(root, rank, id, params) {
       ${renderApgSystemBox(rank, detail, fam)}
 
       <div class="detail-meta-strip">
-        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
         ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
         ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
         ${detail.plantType ? `<span class="badge badge-sz">${esc(detail.plantType)}</span>` : ''}
@@ -314,10 +319,12 @@ export async function renderDetailView(root, rank, id, params) {
 
     ${guideHtml}
     ${hkTreeHtml}
+    ${cnFloraHtml}
     ${etymHtml}
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
+    ${(!isCnOnly || fohkFull || foszFull) ? `
     <div class="reading-toolbar">
       <div class="segmented" id="mode-seg">
         <button type="button" data-cmode="organ" class="${prefs.compareMode === 'organ' ? 'active' : ''}">器官對齊對照</button>
@@ -339,7 +346,7 @@ export async function renderDetailView(root, rank, id, params) {
     <div class="bilingual-wrap ${(vaultOpen && prefs.tapDict) ? 'tap-dict-active' : ''}">
       ${compareHtml}
       ${extraHtml}
-    </div>
+    </div>` : ''}
 
     <!-- Collapsible Nomenclature & Synonyms -->
     ${(detail.fohk?.nom || detail.fosz?.nom || detail.synonyms?.length) ? `
@@ -354,6 +361,7 @@ export async function renderDetailView(root, rank, id, params) {
     ${illusHtml}
     ${sightingsHtml}
     ${keysHtml}
+    ${cnKeyHtml}
     ${childrenHtml}
   `;
 
@@ -471,14 +479,27 @@ export async function renderDetailView(root, rank, id, params) {
     });
   });
 
-  root.querySelector('#mode-seg').addEventListener('click', (e) => {
+  // Chinese Vascular Plant 3-Book Switcher (in-place tab swap without scroll jump)
+  root.querySelector('#cn-flora-tabs')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-cnbook]');
+    if (!b) return;
+    const bookKey = b.dataset.cnbook;
+    root.querySelectorAll('#cn-flora-tabs [data-cnbook]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.cnbook === bookKey);
+    });
+    root.querySelectorAll('.cn-flora-pane[data-cnpane]').forEach((pane) => {
+      pane.hidden = pane.dataset.cnpane !== bookKey;
+    });
+  });
+
+  root.querySelector('#mode-seg')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmode]');
     if (!b) return;
     prefs.compareMode = b.dataset.cmode;
     saveLocal();
     renderDetailView(root, rank, id, params);
   });
-  root.querySelector('#layout-seg').addEventListener('click', (e) => {
+  root.querySelector('#layout-seg')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-clayout]');
     if (!b) return;
     prefs.compareLayout = b.dataset.clayout;
@@ -547,12 +568,12 @@ export async function renderDetailView(root, rank, id, params) {
     });
   }
 
-  root.querySelector('#btn-hl-toggle').addEventListener('click', () => {
+  root.querySelector('#btn-hl-toggle')?.addEventListener('click', () => {
     prefs.highlightTraits = !prefs.highlightTraits;
     saveLocal();
     renderDetailView(root, rank, id, params);
   });
-  root.querySelector('#btn-swap-cols').addEventListener('click', () => {
+  root.querySelector('#btn-swap-cols')?.addEventListener('click', () => {
     prefs.swapCols = !prefs.swapCols;
     saveLocal();
     renderDetailView(root, rank, id, params);
@@ -1138,8 +1159,25 @@ function bindKeyEvents(root) {
 
 function renderChildrenList(rank, detail, regKey) {
   const hkOnly = state.prefs.hkOnly;
-  if (rank === 'family' && detail.genera?.length) {
-    const gens = detail.genera.map((gid) => state.genById.get(gid)).filter((g) => g && (!hkOnly || g.hk));
+  if (rank === 'family') {
+    const seenIds = new Set();
+    const gens = [];
+    for (const gid of detail.genera || []) {
+      const g = state.genById.get(gid);
+      if (g && (!hkOnly || g.hk) && !seenIds.has(g.id)) {
+        seenIds.add(g.id);
+        gens.push(g);
+      }
+    }
+    // When showing China-wide taxa (hkOnly OFF) and unlocked, also include China-only genera linked to this family!
+    if (!hkOnly && isVaultUnlocked()) {
+      for (const g of state.genera) {
+        if (g.fid === detail.id && !seenIds.has(g.id)) {
+          seenIds.add(g.id);
+          gens.push(g);
+        }
+      }
+    }
     if (!gens.length) return '';
     const cKey = regKey('sec_children');
     const collapsed = isSectionCollapsed(cKey);
@@ -1147,7 +1185,7 @@ function renderChildrenList(rank, detail, regKey) {
       <section class="card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-top:16px;">
         <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
           style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <h3 style="margin:0; color:var(--primary);">本科收錄之屬（${gens.length} 屬）</h3>
+          <h3 style="margin:0; color:var(--primary);">本科收錄之屬（${gens.length} 屬${!hkOnly && isVaultUnlocked() ? ' · 含全國屬' : ''}）</h3>
           ${renderCollapseChevron(collapsed)}
         </div>
         <div class="collapsible-body" style="margin-top:10px;">
@@ -1159,7 +1197,9 @@ function renderChildrenList(rank, detail, regKey) {
                     <div class="taxon-zh">${esc(taxonDisplayZh(g) || g.sci)}</div>
                     <div class="taxon-sci">${esc(g.sci)}</div>
                   </div>
-                  <span class="badge ${g.src === 'both' ? 'badge-both' : 'badge-hk'}">${g.sCnt} 種</span>
+                  ${g.src === 'cn'
+                    ? `<span class="badge badge-sz">🇨🇳 全國屬</span>`
+                    : `<span class="badge ${g.src === 'both' ? 'badge-both' : 'badge-hk'}">${g.sCnt} 種</span>`}
                 </div>
                 ${g.apgDiff && g.apgZh ? `<div class="taxon-meta"><span class="badge badge-protected">APG: ${esc(g.apgZh)}</span></div>` : ''}
               </article>`).join('')}
@@ -1355,6 +1395,91 @@ function renderHkTreeCard(rank, info, regKey) {
         <div style="margin-top:10px; font-size:0.76rem; color:var(--ink-3);">
           出處：《香港觀賞樹木彙編》${esc(volLabel)}（歐陽卓立著 · 香港自然探索學會，由高清內頁離線辨識整理）
         </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.7.0 Collapsible Chinese Vascular Plant 3-Book Reference Card (Vault-Gated) ----------------
+const CN_BOOK_META = [
+  { key: 'flora', short: '📕 科屬誌詳述', full: '《中國維管植物科屬誌》（李德銖主編 · 科學出版社）' },
+  { key: 'tree', short: '🌲 生命之樹', full: '《中國維管植物生命之樹》（陳之端等著 · 科學出版社）' },
+  { key: 'dict', short: '📖 科屬詞典', full: '《中國維管植物科屬詞典》（李德銖主編 · 科學出版社）' },
+];
+
+function renderCnFloraCard(rank, info, regKey) {
+  const avail = CN_BOOK_META.filter((b) => info[b.key]?.d);
+  if (!avail.length) return '';
+
+  const cKey = regKey('sec_cnflora');
+  const collapsed = isSectionCollapsed(cKey);
+  const rankLbl = rank === 'family' ? '科' : '屬';
+  const defaultKey = avail[0].key;
+
+  const panesHtml = avail.map((b) => {
+    const rec = info[b.key];
+    const text = fmtZh(rec.d || '');
+    const paras = text.split('\n').map((p) => p.trim()).filter(Boolean);
+    return `
+      <div class="cn-flora-pane" data-cnpane="${b.key}" ${b.key === defaultKey ? '' : 'hidden'}>
+        <div class="cn-flora-body">
+          ${paras.map((p) => `<p>${esc(p)}</p>`).join('')}
+        </div>
+        <div class="cn-flora-cite">
+          出處：${esc(fmtZh(b.full))}${rec.p ? ` · 第 ${esc(rec.p)} 頁` : ''}（可按頂部「繁／简」即時切換繁簡體）
+        </div>
+      </div>`;
+  }).join('');
+
+  return `
+    <section class="card cn-flora-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">📚 中國維管植物科屬權威參考（${rankLbl}）</h3>
+          <span class="badge badge-both">${avail.length} 書收錄</span>
+          ${info.apgAlias ? `<span class="badge badge-protected" title="香港植物誌舊科名於現代系統併入此科">APG IV 對應：${esc(info.apgAlias)}</span>` : ''}
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div class="segmented cn-flora-tabs" id="cn-flora-tabs" role="tablist">
+          ${avail.map((b) => `
+            <button type="button" role="tab" data-cnbook="${b.key}" class="${b.key === defaultKey ? 'active' : ''}">
+              ${b.short}${info[b.key]?.p ? ` <span style="opacity:0.7; font-size:0.76em;">p.${esc(info[b.key].p)}</span>` : ''}
+            </button>`).join('')}
+        </div>
+        ${panesHtml}
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.7.0 Collapsible Chinese Family Genus Key Reference Card (Read-only, Vault-Gated) ----------------
+function renderCnGenusKeyCard(floraRec, apgAlias, regKey) {
+  if (!floraRec?.k) return '';
+  const cKey = regKey('sec_cnkey');
+  const collapsed = isSectionCollapsed(cKey);
+  const keyText = fmtZh(floraRec.k);
+  const lineCount = keyText.split('\n').filter((l) => l.trim()).length;
+
+  return `
+    <section class="card cn-key-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-top:14px;">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1rem;">🔑 中國分屬檢索表（《中國維管植物科屬誌》參考閱讀）</h3>
+          <span class="badge badge-sz">${lineCount} 行 · 全國屬級</span>
+          ${apgAlias ? `<span class="badge badge-protected">APG IV：${esc(apgAlias)}</span>` : ''}
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div style="font-size:0.78rem; color:var(--ink-3); margin-bottom:8px;">
+          此為《中國維管植物科屬誌》全國分屬檢索表純閱讀參考（原有香港互動檢索表維持獨立不受影響；頂部「繁／简」可即時切換）。
+        </div>
+        <pre class="cn-key-pre">${esc(keyText)}</pre>
       </div>
     </section>
   `;

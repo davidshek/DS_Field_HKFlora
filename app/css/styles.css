@@ -2182,3 +2182,50 @@ mark.hl {
   border-top: 1px dashed var(--border);
   padding-top: 8px;
 }
+
+/* ---------------- v3.7.0: Chinese Vascular Plant 3-Book Authority Card & Genus Key ---------------- */
+.cn-flora-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #2A6F97;
+}
+.cn-flora-tabs {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+.cn-flora-body {
+  display: grid;
+  gap: 8px;
+  font-size: 0.91rem;
+  line-height: 1.72;
+  color: var(--ink);
+}
+.cn-flora-body p {
+  margin: 0;
+}
+.cn-flora-body p + p {
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}
+.cn-flora-cite {
+  margin-top: 10px;
+  font-size: 0.76rem;
+  color: var(--ink-3);
+}
+.cn-key-card {
+  border-left: 4px solid var(--ochre);
+}
+.cn-key-pre {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Noto Sans TC', 'Microsoft JhengHei', ui-monospace, Consolas, monospace;
+  font-size: 0.84rem;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 520px;
+  overflow-y: auto;
+}

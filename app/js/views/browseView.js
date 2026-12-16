@@ -47,6 +47,7 @@ function srcBadge(src, isHK) {
   if (src === 'both') return `<span class="badge badge-both">中英對照</span>`;
   if (src === 'kfbg') return `<span class="badge badge-fern">🌿 香港蕨類誌</span>`;
   if (src === 'hktree') return `<span class="badge badge-native">🌳 觀賞樹木彙編</span>`;
+  if (src === 'cn') return `<span class="badge badge-sz">🇨🇳 全國科屬</span>`;
   if (isHK) return `<span class="badge badge-hk">僅香港英誌</span>`;
   return `<span class="badge badge-sz">僅深圳中誌</span>`;
 }
@@ -145,7 +146,7 @@ export async function renderBrowseView(root, params) {
           <button type="button" class="pill ${ui.apgTableFilter === 'gymno' ? 'active' : ''}" data-apgf="gymno">🌲 裸子植物</button>
         ` : `
           <button type="button" class="pill ${ui.src === 'both' ? 'active' : ''}" data-filter="both">雙語齊全</button>
-          <button type="button" class="pill ${state.prefs.hkOnly ? 'active' : ''}" data-filter="hkOnly">只看香港植物</button>
+          <button type="button" class="pill ${state.prefs.hkOnly ? 'active' : ''}" data-filter="hkOnly" title="${isVaultUnlocked() ? '關閉可瀏覽深圳物種及全國維管植物科屬' : '關閉可瀏覽深圳鄰近參考物種'}">${state.prefs.hkOnly ? '只看香港植物' : (isVaultUnlocked() && ui.rank !== 'species' ? '顯示港深＋全國科屬' : '顯示港深全部')}</button>
           ${ui.rank === 'family' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大科（附口訣／特徵歌 · ${coreFamCount}）</button>` : ''}
           ${ui.rank === 'genus' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大屬（附野外口訣 · ${coreGenCount}）</button>` : ''}
           ${ui.rank === 'species' ? `
@@ -482,12 +483,13 @@ function renderResults(root) {
   }
 
   const rankLabel = ui.rank === 'family' ? '科' : ui.rank === 'genus' ? '屬' : '種';
+  const scopeLabel = hkOnly ? '香港' : (isVaultUnlocked() && ui.rank !== 'species' ? '港深／全國' : '港深');
   const activeDesc = [];
   if (ui.flowerMonth) activeDesc.push(`🌸 ${ui.flowerMonth}月開花`);
   if (ui.fruitMonth) activeDesc.push(`🍒 ${ui.fruitMonth}月結果`);
   if (ui.apgFilter) activeDesc.push(`APG IV: ${ui.apgFilter}`);
   if (ui.selectedTags.length) activeDesc.push(`🏷️ ${ui.selectedTags.map((t) => '#' + t).join(' ＋ ')}`);
-  metaEl.innerHTML = `<span>共搵到 <strong>${items.length}</strong> 個${hkOnly ? '香港' : '港深'}${rankLabel}</span>${activeDesc.length ? `<span>· ${esc(activeDesc.join(' ＋ '))}</span>` : ''}${terms.length || queryTagTokens.length ? `<span>· 關鍵詞：「${esc(ui.query)}」</span>` : ''}`;
+  metaEl.innerHTML = `<span>共搵到 <strong>${items.length}</strong> 個${scopeLabel}${rankLabel}</span>${activeDesc.length ? `<span>· ${esc(activeDesc.join(' ＋ '))}</span>` : ''}${terms.length || queryTagTokens.length ? `<span>· 關鍵詞：「${esc(ui.query)}」</span>` : ''}`;
 
   if (!items.length) {
     boxEl.innerHTML = crossRankHtml + `<div class="empty-state">搵唔到符合條件嘅植物。試下簡化搜尋關鍵詞或放寬篩選條件。</div>`;
@@ -505,6 +507,7 @@ function renderResults(root) {
     const zh = taxonDisplayZh(item);
     const saved = isBookmarked(ui.rank, item.id);
     const cardTags = renderCardTagsHtml(ui.rank, item.id);
+    const unlocked = isVaultUnlocked();
     if (ui.rank === 'family') {
       const apgDiffBadge = item.apgStatus && item.apgStatus !== 'same' && item.apgZhList?.length
         ? `<span class="badge badge-protected" title="國際 APG IV / PPG I 分科">APG: ${esc(item.apgZhList.slice(0, 2).join('/'))}${item.apgZhList.length > 2 ? '…' : ''}</span>`
@@ -520,10 +523,14 @@ function renderResults(root) {
           </div>
           ${item.tagZh ? `<div style="font-size:0.8rem; color:var(--ochre); font-weight:600; line-height:1.4;">💡 ${esc(item.tagZh)}</div>` : ''}
           <div class="taxon-meta">
-            <span class="badge badge-sz">${item.gCnt} 屬 · ${item.sCnt} 香港種</span>
+            ${item.src === 'cn'
+              ? (item.gCnt ? `<span class="badge badge-sz">${item.gCnt} 全國屬</span>` : '')
+              : `<span class="badge badge-sz">${item.gCnt} 屬 · ${item.sCnt} 香港種</span>`}
             ${item.hasPoem ? `<span class="badge badge-direct">📜 特徵歌</span>` : item.core ? `<span class="badge badge-direct">★ 口訣</span>` : ''}
             ${apgDiffBadge}
             ${item.hasKey ? `<span class="badge badge-both">檢索表</span>` : ''}
+            ${unlocked && item.hasCnFlora ? `<span class="badge badge-native" title="收錄於中國維管植物三部權威專著">📚 科屬誌</span>` : ''}
+            ${unlocked && item.hasCnKey ? `<span class="badge badge-both" title="附《中國維管植物科屬誌》分屬檢索表">🔑 分屬表</span>` : ''}
             ${cardTags}
             <button type="button" class="btn btn-sm" style="margin-left:auto; min-height:24px; padding:1px 8px; font-size:0.74rem;" data-browse-tag="family|${item.id}">🏷️ +Tag</button>
           </div>
@@ -541,11 +548,12 @@ function renderResults(root) {
             ${srcBadge(item.src, item.hk)}
           </div>
           <div class="taxon-meta">
-            ${fam ? `<span class="badge badge-sz">${esc(taxonDisplayZh(fam) || fam.sci)}</span>` : ''}
+            ${fam ? `<span class="badge badge-sz">${esc(taxonDisplayZh(fam) || fam.sci)}</span>` : (item.apg ? `<span class="badge badge-sz">${esc(item.apg)}</span>` : '')}
             ${item.apgDiff && item.apgZh ? `<span class="badge badge-protected">APG: ${esc(item.apgZh)}</span>` : ''}
-            <span class="badge badge-sz">${item.sCnt} 香港種</span>
+            ${item.src !== 'cn' ? `<span class="badge badge-sz">${item.sCnt} 香港種</span>` : ''}
             ${item.core ? `<span class="badge badge-direct">★ 重點大屬</span>` : ''}
             ${item.hasKey ? `<span class="badge badge-both">檢索表</span>` : ''}
+            ${unlocked && item.hasCnFlora ? `<span class="badge badge-native" title="收錄於中國維管植物三部權威專著">📚 科屬誌</span>` : ''}
             ${cardTags}
             <button type="button" class="btn btn-sm" style="margin-left:auto; min-height:24px; padding:1px 8px; font-size:0.74rem;" data-browse-tag="genus|${item.id}">🏷️ +Tag</button>
           </div>
@@ -556,7 +564,6 @@ function renderResults(root) {
     const known = isKnown(item.id);
     const inCmp = isInCompare(item.id);
     const pr = getEffectivePhotoRecord('species', item.id);
-    const unlocked = isVaultUnlocked();
     const twDiff = unlocked && item.zhTW && item.zhTW !== zh;
     return `
       <article class="taxon-card" data-open="${taxonUrl('species', item.id)}">

@@ -198,11 +198,31 @@ def main() -> None:
     assert total_hkt_sp >= 240, f"Expected >=240 HK Trees species, got {total_hkt_sp}"
     print(f"PASS: vault_hktrees.enc decrypted & verified! ({len(v_hkt['familyGuides'])} fams, {len(v_hkt['genusGuides'])} gens, {len(v_hkt['speciesOverlay'])} matched + {len(v_hkt['newSpeciesIndex'])} new sps)")
 
-    # Verify zero leakage of zhTW / kfbgNo / hktree in public bundles
+    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora in public bundles
     for fp in DATA_DIR.rglob("*.json"):
         txt = fp.read_text(encoding="utf-8")
-        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編"):
+        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編", '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"'):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
+
+    # Verify v3.7.0 Chinese Vascular Plant 3-Book Vault (vault_cn_flora.enc)
+    v_cn = decrypt_vault_to_json(DATA_DIR / "vault_cn_flora.enc", pw)
+    cn_st = v_cn.get("stats", {})
+    assert cn_st.get("hkFamiliesCovered", 0) >= 250, f"Low CN Flora HK family coverage: {cn_st}"
+    assert cn_st.get("hkGeneraCovered", 0) >= 1200, f"Low CN Flora HK genus coverage: {cn_st}"
+    assert cn_st.get("newFamilies", 0) >= 130, f"Low CN Flora China-only families: {cn_st}"
+    assert cn_st.get("newGenera", 0) >= 1800, f"Low CN Flora China-only genera: {cn_st}"
+    assert cn_st.get("floraKeys", 0) >= 180, f"Low CN Flora genus keys: {cn_st}"
+    for req_fid in ("F_rosaceae", "F_rutaceae", "F_sapindaceae", "F_araceae", "F_calycanthaceae", "F_aceraceae", "F_adoxaceae"):
+        assert req_fid in v_cn["familyInfo"], f"Missing expected family {req_fid} in vault_cn_flora!"
+    assert v_cn["familyInfo"]["F_sapindaceae"].get("flora", {}).get("k"), "Missing Sapindaceae genus key!"
+    assert v_cn["familyInfo"]["F_aceraceae"].get("apgAlias") == "Sapindaceae", "Missing APG IV alias on F_aceraceae!"
+    assert "G_ficus" in v_cn["genusInfo"] and "G_calycanthus" in v_cn["genusInfo"], "Missing Ficus/Calycanthus in vault_cn_flora!"
+    assert "F_adoxaceae" in v_cn["newFamiliesDetail"], "Missing China-only F_adoxaceae in newFamiliesDetail!"
+    print(
+        f"PASS: vault_cn_flora.enc decrypted & verified! "
+        f"(HK {cn_st['hkFamiliesCovered']} fams / {cn_st['hkGeneraCovered']} gens + "
+        f"China-only {cn_st['newFamilies']} fams / {cn_st['newGenera']} gens, {cn_st['floraKeys']} family keys)"
+    )
 
     # Verify enriched Taiwan-name Excel output exists
     xl_out = ROOT / "Reference" / "香港蕨類名錄20260127_ver.KFBG2003_已補台灣名.xlsx"
