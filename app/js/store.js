@@ -58,6 +58,7 @@ export const state = {
   flowerLoreByGenus: null,
   vaultUnlocked: false,
   vaultKfbg: null,
+  vaultHkTrees: null,
   vaultStats: null,
   speciesChunks: new Map(),
 
@@ -81,6 +82,7 @@ export const state = {
   },
   bookmarks: {},          // { 'species:S_HK_7924': { rank, id, ts } }
   seen: {},               // { 'S_HK_7924': { date, note } }
+  known: {},              // { 'S_HK_7924': { date } } — 「🎓 認得」標記
   notes: {},              // { 'species:S_HK_7924': 'my study notes' }
   tags: {},               // { 'species:S_HK_7924': ['紅樹林', '海邊必認'] }
   photoLog: {},           // { 'species:S_HK_7924': { shots: ['whole',...], traits: ['leafMargin:Entire 全緣',...], updatedAt } }
@@ -205,6 +207,7 @@ function loadLocal() {
     if (saved.prefs) Object.assign(state.prefs, saved.prefs);
     if (saved.bookmarks) state.bookmarks = saved.bookmarks;
     if (saved.seen) state.seen = saved.seen;
+    if (saved.known) state.known = saved.known;
     if (saved.notes) state.notes = saved.notes;
     if (saved.tags) state.tags = saved.tags;
     if (saved.photoLog) state.photoLog = saved.photoLog;
@@ -219,6 +222,7 @@ export function saveLocal() {
         prefs: state.prefs,
         bookmarks: state.bookmarks,
         seen: state.seen,
+        known: state.known,
         notes: state.notes,
         tags: state.tags,
         photoLog: state.photoLog,
@@ -270,6 +274,23 @@ export function toggleSeen(spId) {
 
 export function isSeen(spId) {
   return !!state.seen[spId];
+}
+
+export function toggleKnown(spId) {
+  if (state.known[spId]) {
+    delete state.known[spId];
+    saveLocal();
+    showToast('已取消「🎓 認得」標記');
+    return false;
+  }
+  state.known[spId] = { date: new Date().toISOString().slice(0, 10) };
+  saveLocal();
+  showToast('🎓 已標記為「認得」此植物！');
+  return true;
+}
+
+export function isKnown(spId) {
+  return !!state.known[spId];
 }
 
 export function saveTaxonNote(rank, id, text) {
@@ -731,6 +752,7 @@ export function exportUserBackup(includePhotos = true) {
       exportedAt: new Date().toISOString(),
       bookmarks: state.bookmarks,
       seen: state.seen,
+      known: state.known,
       notes: state.notes,
       tags: state.tags,
       photoLog: state.photoLog,
@@ -749,6 +771,7 @@ export async function importUserBackup(jsonText) {
   }
   if (parsed.bookmarks) Object.assign(state.bookmarks, parsed.bookmarks);
   if (parsed.seen) Object.assign(state.seen, parsed.seen);
+  if (parsed.known) Object.assign(state.known, parsed.known);
   if (parsed.notes) Object.assign(state.notes, parsed.notes);
   if (parsed.tags) {
     for (const [k, arr] of Object.entries(parsed.tags)) {
@@ -876,17 +899,27 @@ export async function loadAndApplyKfbgVault() {
     state.genById.set(gObj.id, gObj);
   }
 
-  // 4. Merge KFBG fern species index (220 matched FOHK + 26 new KFBG species)
+  // 4. Merge KFBG fern species index (220 matched FOHK + KFBG Excel species, incl. Taiwan names!)
   for (const sRaw of kfbg.speciesIndex || []) {
     const sObj = {
       ...sRaw,
-      _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.zhSZ} ${sRaw.en} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${(sRaw.syns || []).join(' ')}`),
+      _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.zhSZ} ${sRaw.zhTW || ''} ${sRaw.en} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${(sRaw.syns || []).join(' ')}`),
       _trSet: new Set(sRaw.tr || []),
     };
     const pos = state.species.findIndex((x) => x.id === sObj.id);
     if (pos >= 0) state.species[pos] = sObj;
     else state.species.push(sObj);
     state.spById.set(sObj.id, sObj);
+  }
+
+  // 4B. Apply encrypted fern metadata (zhTW, twSci, kfbgNo, inKfbgExcel) onto ALL HK ferns (incl. non-KFBG FOHK ferns!)
+  for (const [sid, fMeta] of Object.entries(kfbg.fernMetaById || {})) {
+    const sp = state.spById.get(sid);
+    if (!sp || !fMeta) continue;
+    Object.assign(sp, fMeta);
+    if (fMeta.zhTW) {
+      sp._q = normalizeSearch(`${sp.sci} ${sp.zhHK} ${sp.zhSZ} ${sp.zhTW || ''} ${sp.en} ${sp.apg || ''} ${sp.apgZh || ''} ${(sp.syns || []).join(' ')}`);
+    }
   }
 
   // 5. Merge fern_* trait IDs for the remaining non-KFBG FOHK ferns
@@ -897,6 +930,42 @@ export async function loadAndApplyKfbgVault() {
       sp.tr = merged;
       sp._trSet = new Set(merged);
     }
+  }
+
+  // 5B. Decrypt & merge 《香港觀賞樹木彙編》 vault (vault_hktrees.enc)
+  if (!state.vaultHkTrees) {
+    try {
+      const hkt = await decryptVaultAsset('./data/vault_hktrees.enc');
+      if (hkt) {
+        state.vaultHkTrees = hkt;
+        // Tag matched existing species with hasHkTree & enrich search with HK viewing locations
+        for (const [sid, card] of Object.entries(hkt.speciesOverlay || {})) {
+          const sp = state.spById.get(sid);
+          if (sp) {
+            sp.hasHkTree = 1;
+            const extraQ = `${card.zh || ''} ${(card.locations || []).join(' ')}`;
+            if (extraQ.trim()) sp._q = `${sp._q} ${normalizeSearch(extraQ)}`;
+          }
+        }
+        // Add ornamental tree species not in FOHK CSV into in-memory species list
+        for (const sRaw of hkt.newSpeciesIndex || []) {
+          if (state.spById.has(sRaw.id)) continue;
+          const card = hkt.newSpeciesDetail?.[sRaw.id]?.hkTree;
+          const sObj = {
+            ...sRaw,
+            _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${(card?.locations || []).join(' ')}`),
+            _trSet: new Set(sRaw.tr || []),
+          };
+          state.species.push(sObj);
+          state.spById.set(sObj.id, sObj);
+          // Also attach to parent genus detail if already loaded
+          if (sObj.gid && state.generaDetail?.[sObj.gid]) {
+            const gList = state.generaDetail[sObj.gid].species || [];
+            if (!gList.includes(sObj.id)) gList.push(sObj.id);
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   // 6. Overlay already-loaded lazy caches if user unlocked mid-session
@@ -941,8 +1010,27 @@ export async function getGenusDetail(id) {
     if (state.vaultKfbg?.generaDetail) {
       Object.assign(state.generaDetail, state.vaultKfbg.generaDetail);
     }
+    if (state.vaultHkTrees?.newSpeciesIndex) {
+      for (const sRaw of state.vaultHkTrees.newSpeciesIndex) {
+        if (sRaw.gid && state.generaDetail[sRaw.gid]) {
+          const arr = state.generaDetail[sRaw.gid].species || [];
+          if (!arr.includes(sRaw.id)) arr.push(sRaw.id);
+          state.generaDetail[sRaw.gid].species = arr;
+        }
+      }
+    }
   }
   return state.generaDetail[id] || null;
+}
+
+export function getHkTreeGuide(rank, id) {
+  if (!isVaultUnlocked() || !state.vaultHkTrees) return null;
+  if (rank === 'family') return state.vaultHkTrees.familyGuides?.[id] || null;
+  if (rank === 'genus') return state.vaultHkTrees.genusGuides?.[id] || null;
+  if (rank === 'species') {
+    return state.vaultHkTrees.speciesOverlay?.[id] || state.vaultHkTrees.newSpeciesDetail?.[id]?.hkTree || null;
+  }
+  return null;
 }
 
 export async function getTopKeys() {
@@ -1331,17 +1419,28 @@ export function explainLatinName(rank, sciRaw) {
 }
 
 export async function getSpeciesDetail(id) {
-  if (state.vaultKfbg?.speciesDetail?.[id]) {
-    return state.vaultKfbg.speciesDetail[id];
+  let det = null;
+  if (state.vaultHkTrees?.newSpeciesDetail?.[id]) {
+    det = state.vaultHkTrees.newSpeciesDetail[id];
+  } else if (state.vaultKfbg?.speciesDetail?.[id]) {
+    det = state.vaultKfbg.speciesDetail[id];
+  } else {
+    const spIdx = state.spById.get(id);
+    if (!spIdx) return null;
+    const c = spIdx.c;
+    if (!state.speciesChunks.has(c)) {
+      const chunk = await fetch(`./data/species_chunks/sp_${c}.json`).then((r) => r.json());
+      state.speciesChunks.set(c, chunk);
+    }
+    det = state.speciesChunks.get(c)[id] || null;
   }
-  const spIdx = state.spById.get(id);
-  if (!spIdx) return null;
-  const c = spIdx.c;
-  if (!state.speciesChunks.has(c)) {
-    const chunk = await fetch(`./data/species_chunks/sp_${c}.json`).then((r) => r.json());
-    state.speciesChunks.set(c, chunk);
+  if (!det) return null;
+  const fMeta = state.vaultKfbg?.fernMetaById?.[id];
+  const hkTree = state.vaultHkTrees?.speciesOverlay?.[id] || det.hkTree || null;
+  if (fMeta || hkTree) {
+    return { ...det, ...(fMeta || {}), ...(hkTree ? { hkTree } : {}) };
   }
-  return state.speciesChunks.get(c)[id] || null;
+  return det;
 }
 
 // ---------------- Safe iOS/Android PWA In-App Update Helpers (v3.3.2) ----------------

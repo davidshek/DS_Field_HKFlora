@@ -5,7 +5,7 @@
  *   -> Attribute Group -> Trait Chips with live remaining HK plant counts
  *   -> Results tabbed by HK Families (Direct vs Inferred + Examples) | HK Genera | HK Species (with organ tags)
  */
-import { esc, isVaultUnlocked, state, taxonDisplayZh } from '../store.js';
+import { esc, isBookmarked, isKnown, isSeen, isVaultUnlocked, state, taxonDisplayZh } from '../store.js';
 import { normalizeSearch } from '../s2t.js';
 import { traitSvg } from '../svgIcons.js';
 import { navigate, taxonUrl } from '../router.js';
@@ -411,18 +411,23 @@ function renderMatchResults(matchedSpecies, hkOnly) {
           .filter((tid) => tid.startsWith('ind_') && s.io?.[tid]?.length)
           .flatMap((tid) => s.io[tid].map((o) => `<span class="badge badge-direct">部位：${ORGAN_LABELS[o] || o}</span>`));
 
+        const saved = isBookmarked('species', s.id);
+        const seen = isSeen(s.id);
+        const known = isKnown(s.id);
         return `
           <article class="taxon-card" data-open="${taxonUrl('species', s.id, hlParam)}">
             <div class="taxon-card-head">
               <div>
-                <div class="taxon-zh">${esc(taxonDisplayZh(s) || s.sShort)}</div>
+                <div class="taxon-zh">${esc(taxonDisplayZh(s) || s.sShort)} ${saved ? '<span title="已收藏">★</span>' : ''} ${seen ? '<span title="已見過">✓</span>' : ''} ${known ? '<span class="known-logo" title="已認得">🎓</span>' : ''}</div>
                 <div class="taxon-sci">${esc(s.sShort || s.sci)}</div>
+                ${isVaultUnlocked() && s.zhTW ? `<div style="font-size:0.76rem; color:var(--ink-3);">🇹🇼 台灣名：${esc(s.zhTW)}</div>` : ''}
               </div>
               <span class="badge ${s.src === 'both' ? 'badge-both' : 'badge-hk'}">${s.src === 'both' ? '中英對照' : '僅香港'}</span>
             </div>
             <div class="taxon-meta">
               ${f ? `<span class="badge badge-sz">${esc(taxonDisplayZh(f) || f.sci)}</span>` : ''}
               ${s.nat === '原生' ? `<span class="badge badge-native">原生</span>` : ''}
+              ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
               ${organBadges.join('')}
             </div>
           </article>`;

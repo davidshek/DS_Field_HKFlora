@@ -14,7 +14,7 @@ import {
   showToast,
   state,
 } from './store.js';
-import { navigate, parseRoute } from './router.js';
+import { navigate, onRouteEnter, parseRoute } from './router.js';
 import { renderBrowseView } from './views/browseView.js';
 import { renderKeyView } from './views/keyView.js';
 import { renderTraitKeyView } from './views/traitKeyView.js';
@@ -60,7 +60,10 @@ async function renderCurrentRoute() {
     return;
   }
   updateNavActive(route.tab);
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  const restoreY = onRouteEnter(window.location.hash);
+  if (restoreY === null) {
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
 
   try {
     if (route.name === 'browse') {
@@ -77,6 +80,14 @@ async function renderCurrentRoute() {
       renderNotebookView(mainEl, route.params);
     } else if (route.name === 'detail') {
       await renderDetailView(mainEl, route.rank, route.id, route.params);
+    }
+    if (restoreY !== null && restoreY > 0) {
+      requestAnimationFrame(() => {
+        window.scrollTo({ top: restoreY, behavior: 'instant' });
+        requestAnimationFrame(() => {
+          window.scrollTo({ top: restoreY, behavior: 'instant' });
+        });
+      });
     }
   } catch (err) {
     console.error('View render error:', err);
@@ -122,10 +133,11 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.5.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.6.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
-        • 🌿 香港蕨類誌 (KFBG 2003)：${vs.kfbgFernSpecies} 種中文描述 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬檢索 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
+        • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
+        • 🌳 香港觀賞樹木彙編 (第 1–3 冊清晰頁)：${vs.hkTreesFamilies || 0} 科簡介 · ${vs.hkTreesGenera || 0} 屬簡介 · ${vs.hkTreesSpecies || 0} 種觀賞樹木詳情（含 ${vs.hkTreesNewSpecies || 0} 種新增栽培樹種）<br/>
         • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
         • 🏛️ 拉丁學名詞源：${(vs.latinTerms || 0).toLocaleString()} 詞 ＋ ${(vs.latinLore || 0).toLocaleString()} 條花語典故（4 本權威參考書）<br/>
         ` : ''}

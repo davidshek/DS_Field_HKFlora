@@ -2150,3 +2150,35 @@ mark.hl {
     text-align: center;
   }
 }
+
+/* ---------------- v3.6.0: Known (🎓 認得) Tag & HK Ornamental Trees Card ---------------- */
+.btn-known {
+  background: #0E7490;
+  color: #FFFDF9;
+  border-color: #0E7490;
+}
+.btn-known:hover {
+  background: #0C5F77;
+  border-color: #0C5F77;
+}
+.badge-known {
+  background: #E0F2FE;
+  color: #0C4A6E;
+  border: 1px solid #BAE6FD;
+  font-weight: 700;
+}
+[data-theme="dark"] .badge-known {
+  background: #103244;
+  color: #7DD3FC;
+  border-color: #1D4E66;
+}
+.known-logo {
+  display: inline-block;
+  margin-left: 3px;
+  font-size: 0.92em;
+  vertical-align: baseline;
+}
+.hktree-card p + p {
+  border-top: 1px dashed var(--border);
+  padding-top: 8px;
+}

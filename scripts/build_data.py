@@ -43,6 +43,14 @@ from trait_config import (  # noqa: E402
 )
 from top_keys_config import TOP_KEY_SECTIONS  # noqa: E402
 from family_guides_config import FAMILY_GUIDES, GENUS_GUIDES  # noqa: E402
+from fern_excel_enricher import (  # noqa: E402
+    binomial_fern,
+    export_enriched_fern_excel,
+    match_taiwan_fern,
+    norm_fern_sci,
+    prepare_fern_enrichment,
+)
+from hk_trees_ocr_parser import norm_latin_key as norm_hktree_sci, parse_hk_trees  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -1567,8 +1575,10 @@ def main() -> None:
     # -----------------------------------------------------------------------
     kfbg_md_path = REF_DIR / "KFBG蕨類植物門.md"
     kfbg_data = parse_kfbg_ferns(kfbg_md_path) if kfbg_md_path.exists() else None
+    fern_xl = prepare_fern_enrichment(REF_DIR, write_excel=False) if (REF_DIR / "香港蕨類名錄20260127 ver.KFBG2003.xlsx").exists() else None
     kfbg_sp_matched = 0
     kfbg_sp_added = 0
+    kfbg_sp_filtered = 0
     if kfbg_data:
         print(f"      Merging KFBG Pteridophyta ({len(kfbg_data['families'])} fams, {len(kfbg_data['genera'])} gens, {len(kfbg_data['species'])} sps)...")
 
@@ -1699,7 +1709,22 @@ def main() -> None:
                         target_s["synonyms"].insert(0, ksp["sciShort"])
                 kfbg_sp_matched += 1
             else:
-                # Add KFBG-recorded Hong Kong fern species missing from older FOHK CSV!
+                # Authoritative KFBG 2003 Excel whitelist: skip OCR footnote / cultivar noise not in Excel!
+                xl_match = None
+                if fern_xl:
+                    fn_k = norm_fern_sci(ksp["sciShort"])
+                    fb_k = binomial_fern(ksp["sciShort"])
+                    xl_match = fern_xl["byNorm"].get(fn_k) or fern_xl["byBi"].get(fb_k)
+                    if not xl_match:
+                        for syn in ksp.get("synonyms", []):
+                            xl_match = fern_xl["byNorm"].get(norm_fern_sci(syn)) or fern_xl["byBi"].get(binomial_fern(syn))
+                            if xl_match:
+                                break
+                    if not xl_match:
+                        kfbg_sp_filtered += 1
+                        continue
+
+                # Add verified KFBG-recorded Hong Kong fern species missing from older FOHK CSV!
                 fkey = norm_family_key(ksp["famSci"])
                 gkey = norm_genus_key(ksp["genSci"])
                 fam_id = fam_key_to_id.get(fkey, f"F_{fkey}")
@@ -1709,6 +1734,7 @@ def main() -> None:
                 if sp_id in sp_by_id:
                     continue
                 full_key, bi_key = extract_taxon_keys(ksp["sciShort"])
+                zh_use = (xl_match["zhHK"] if xl_match and xl_match["zhHK"] else ksp["zhName"])
                 sp_obj = {
                     "id": sp_id,
                     "isHK": True,
@@ -1719,7 +1745,7 @@ def main() -> None:
                     "sciShort": ksp["sciShort"],
                     "fullKey": full_key,
                     "biKey": bi_key,
-                    "zhHK": ksp["zhName"],
+                    "zhHK": zh_use,
                     "zhSZ": "",
                     "en": ksp["enName"],
                     "plantType": "蕨類植物",
@@ -1745,7 +1771,127 @@ def main() -> None:
                     sp_full_to_id[full_key] = sp_id
                 kfbg_sp_added += 1
 
-        print(f"      KFBG Fern Species: {kfbg_sp_matched} matched existing FOHK ferns, {kfbg_sp_added} newly added HK ferns!")
+        # 4B.4 Align against authoritative KFBG 2003 Excel (242 rows): attach kfbgNo & add any missing Excel rows!
+        if fern_xl:
+            all_hk_ferns_map: dict[str, dict] = {}
+            all_hk_ferns_bi: dict[str, dict] = {}
+            for s in species_list:
+                if s["isHK"] and s["isFern"]:
+                    n1 = norm_fern_sci(s["sciShort"])
+                    b1 = binomial_fern(s["sciShort"])
+                    all_hk_ferns_map[n1] = s
+                    all_hk_ferns_bi.setdefault(b1, s)
+                    for syn in s.get("synonyms") or []:
+                        all_hk_ferns_map.setdefault(norm_fern_sci(syn), s)
+
+            xl_added = 0
+            for xr in fern_xl["hkRows"]:
+                sp_hit = all_hk_ferns_map.get(xr["normKey"]) or all_hk_ferns_bi.get(xr["biKey"])
+                if not sp_hit:
+                    for es in xr["extraSyns"]:
+                        sp_hit = all_hk_ferns_map.get(norm_fern_sci(es)) or all_hk_ferns_bi.get(binomial_fern(es))
+                        if sp_hit:
+                            break
+                if sp_hit is not None:
+                    sp_hit["kfbgNo"] = xr["kfbgNo"]
+                    sp_hit["inKfbgExcel"] = True
+                    for es in xr["extraSyns"]:
+                        if es and es not in sp_hit["synonyms"]:
+                            sp_hit["synonyms"].append(es)
+                    if xr["zhHK"] and not sp_hit.get("zhHK"):
+                        sp_hit["zhHK"] = xr["zhHK"]
+                else:
+                    # Excel-listed species not in FOHK or KFBG MD (e.g., Salvinia molesta, Diplopterygium sp., Microgonium sp.)
+                    fkey = norm_family_key(xr["famSci"])
+                    gkey = norm_genus_key(xr["genSci"])
+                    fam_id = fam_key_to_id.get(fkey, f"F_{fkey}")
+                    gen_id = gen_key_to_id.get(gkey, f"G_{gkey}")
+                    slug = re.sub(r"[^a-z0-9]+", "_", f"{xr['kfbgNo']}_{xr['sciCanonical']}".lower()).strip("_")
+                    sp_id = f"S_KFBG_{slug}"
+                    full_key, bi_key = extract_taxon_keys(xr["sciCanonical"])
+                    note_txt = (
+                        "香港蕨類名錄（20260127 ver.KFBG2003）收錄條目；原誌未附完整形態描述，僅保留分類索引。"
+                    )
+                    if xr["sciCanonical"].lower() == "microgonium sp.":
+                        note_txt = "KFBG 1999年5月於馬鞍山海拔 600m 山溪岩壁採獲單葉假脈屬標本（李添進 W225），因標本不夠完整暫未定種。"
+                    sp_obj = {
+                        "id": sp_id,
+                        "isHK": True,
+                        "fohkId": "",
+                        "familyId": fam_id,
+                        "genusId": gen_id,
+                        "sci": xr["sciCanonical"],
+                        "sciShort": xr["sciCanonical"],
+                        "fullKey": full_key,
+                        "biKey": bi_key,
+                        "zhHK": xr["zhHK"],
+                        "zhSZ": "",
+                        "en": "",
+                        "plantType": "蕨類植物",
+                        "isFern": True,
+                        "native": "外來" if "salvinia molesta" in xr["sciCanonical"].lower() else "原生",
+                        "cap96": False,
+                        "cap586": False,
+                        "rpphk": "",
+                        "flText": "",
+                        "frText": "",
+                        "flMonths": [],
+                        "frMonths": [],
+                        "illus": "",
+                        "illusDesc": "",
+                        "synonyms": list(xr["extraSyns"]),
+                        "fohk": None,
+                        "fosz": {
+                            "nomenclature": xr["sciCanonical"],
+                            "morphology": "",
+                            "locality": "",
+                            "distribution": "",
+                            "ecology": "",
+                            "uses": "",
+                            "notes": note_txt,
+                            "synonyms": list(xr["extraSyns"]),
+                        },
+                        "zhSrc": "kfbg",
+                        "kfbgNo": xr["kfbgNo"],
+                        "inKfbgExcel": True,
+                    }
+                    species_list.append(sp_obj)
+                    sp_by_id[sp_id] = sp_obj
+                    kfbg_sp_added += 1
+                    xl_added += 1
+
+            # 4B.5 Match ALL HK ferns against Taiwan 2019 Fern Index & export updated Excel!
+            full_fern_syn_map: dict[str, list[str]] = {}
+            tw_matched_total = 0
+            for s in species_list:
+                if not (s["isHK"] and s["isFern"]):
+                    continue
+                syns_all = list(s.get("synonyms") or [])
+                if s.get("fosz") and s["fosz"].get("synonyms"):
+                    syns_all.extend(s["fosz"]["synonyms"])
+                n1 = norm_fern_sci(s["sciShort"])
+                b1 = binomial_fern(s["sciShort"])
+                full_fern_syn_map.setdefault(n1, []).extend(syns_all)
+                full_fern_syn_map.setdefault(b1, []).extend(syns_all)
+                tw_hit = match_taiwan_fern(fern_xl["twIndex"], s["sciShort"], syns_all)
+                if tw_hit:
+                    s["zhTW"] = tw_hit["zhTW"]
+                    s["twSci"] = tw_hit["twSci"]
+                    tw_matched_total += 1
+
+            xl_exp = export_enriched_fern_excel(
+                REF_DIR / "香港蕨類名錄20260127 ver.KFBG2003.xlsx",
+                REF_DIR / "香港蕨類名錄20260127_ver.KFBG2003_已補台灣名.xlsx",
+                fern_xl["hkRows"],
+                fern_xl["twIndex"],
+                full_fern_syn_map,
+            )
+            print(
+                f"      KFBG Fern Species: {kfbg_sp_matched} matched FOHK, {kfbg_sp_added} added (incl. {xl_added} Excel-only), "
+                f"{kfbg_sp_filtered} OCR noise filtered! Taiwan names matched: {tw_matched_total} HK ferns (Excel export: {xl_exp['matched']}/{xl_exp['total']}, {xl_exp['diffZh']} diff zh)."
+            )
+        else:
+            print(f"      KFBG Fern Species: {kfbg_sp_matched} matched existing FOHK ferns, {kfbg_sp_added} newly added HK ferns!")
 
     # Build lookup map for FOSZ species key links (fullKey/biKey -> sp_id, preferring HK species)
     fosz_sp_link_map: dict[str, str] = {}
@@ -2546,12 +2692,31 @@ def main() -> None:
     vault_kfbg_species_idx = []
     vault_kfbg_species_det: dict[str, dict] = {}
     vault_extra_fern_traits: dict[str, list[str]] = {}
+    vault_fern_meta_by_id: dict[str, dict] = {}
     for s_idx in species_index_out:
         sid = s_idx["id"]
         s_det = species_chunks[s_idx["c"]].get(sid)
+        s_raw = sp_by_id.get(sid, {})
+        # Collect encrypted fern metadata (zhTW, twSci, kfbgNo, inKfbgExcel) for ALL HK ferns (never leaked to public!)
+        f_meta = {}
+        if s_raw.get("zhTW"):
+            f_meta["zhTW"] = s_raw["zhTW"]
+            if s_raw.get("twSci"):
+                f_meta["twSci"] = s_raw["twSci"]
+        if s_raw.get("kfbgNo"):
+            f_meta["kfbgNo"] = s_raw["kfbgNo"]
+            f_meta["inKfbgExcel"] = True
+        if f_meta:
+            vault_fern_meta_by_id[sid] = f_meta
+
         if s_det and s_det.get("zhSrc") == "kfbg":
-            vault_kfbg_species_idx.append(dict(s_idx))
-            vault_kfbg_species_det[sid] = dict(s_det)
+            si_copy = dict(s_idx)
+            sd_copy = dict(s_det)
+            if f_meta:
+                si_copy.update(f_meta)
+                sd_copy.update(f_meta)
+            vault_kfbg_species_idx.append(si_copy)
+            vault_kfbg_species_det[sid] = sd_copy
         elif s_idx.get("fern"):
             f_trs = [tid for tid in (s_idx.get("tr") or []) if tid in fern_trait_ids]
             if f_trs:
@@ -2563,15 +2728,209 @@ def main() -> None:
     }
     vault_kfbg_apg4_rows = [r for r in apg4_rows_out if r.get("fid") in kfbg_only_fam_ids]
 
+    # --- Parse & Match 《香港觀賞樹木彙編》 Vol 1-3 into encrypted vault_hktrees.enc ---
+    hk_trees_raw = parse_hk_trees(REF_DIR)
+    hktree_fam_guides: dict[str, dict] = {}
+    for fk_low, f_rec in hk_trees_raw["families"].items():
+        fk_norm = norm_family_key(f_rec.get("sci") or fk_low)
+        fid = fam_key_to_id.get(fk_norm)
+        if not fid:
+            # Also try matching by Chinese family name
+            for fobj in families.values():
+                if fobj.get("zhHK") == f_rec.get("zh") or fobj.get("zhSZ") == f_rec.get("zh"):
+                    fid = fobj["id"]
+                    break
+        if fid:
+            hktree_fam_guides[fid] = {
+                "zh": f_rec["zh"],
+                "sci": f_rec["sci"],
+                "vol": f_rec["vol"],
+                "pages": f_rec["pages"],
+                "desc": f_rec["desc"],
+            }
+
+    hktree_gen_guides: dict[str, dict] = {}
+    for gk_low, g_rec in hk_trees_raw["genera"].items():
+        gk_norm = norm_genus_key(g_rec.get("sci") or gk_low)
+        gid = gen_key_to_id.get(gk_norm)
+        if not gid:
+            for gobj in genera.values():
+                if gobj.get("zhHK") == g_rec.get("zh") or gobj.get("zhSZ") == g_rec.get("zh"):
+                    gid = gobj["id"]
+                    break
+        if gid:
+            hktree_gen_guides[gid] = {
+                "zh": g_rec["zh"],
+                "sci": g_rec["sci"],
+                "vol": g_rec["vol"],
+                "pages": g_rec["pages"],
+                "desc": g_rec["desc"],
+            }
+
+    # Build scientific-name & synonym lookup across all existing species (preferring HK species)
+    sp_match_by_tree_key: dict[str, str] = {}
+    sp_match_by_tree_bi: dict[str, str] = {}
+    for is_hk_pass in (True, False):
+        for s in species_list:
+            if bool(s["isHK"]) != is_hk_pass:
+                continue
+            k1 = norm_hktree_sci(s["sciShort"])
+            b1 = " ".join(k1.split()[:2])
+            if k1 and k1 not in sp_match_by_tree_key:
+                sp_match_by_tree_key[k1] = s["id"]
+            if b1 and b1 not in sp_match_by_tree_bi:
+                sp_match_by_tree_bi[b1] = s["id"]
+            for syn in s.get("synonyms") or []:
+                ks = norm_hktree_sci(syn)
+                if ks and ks not in sp_match_by_tree_key:
+                    sp_match_by_tree_key[ks] = s["id"]
+
+    hktree_sp_overlay: dict[str, dict] = {}
+    hktree_new_sp_index: list[dict] = []
+    hktree_new_sp_detail: dict[str, dict] = {}
+    hktree_new_sp_ids_seen: set[str] = set()
+
+    for tsp in hk_trees_raw["species"]:
+        tk = tsp["normKey"]
+        tbi = " ".join(tk.split()[:2])
+        matched_sid = sp_match_by_tree_key.get(tk) or sp_match_by_tree_bi.get(tbi)
+        tree_card = {
+            "zh": tsp["zh"],
+            "sci": tsp["sci"],
+            "famZh": tsp["famZh"],
+            "famSci": tsp["famSci"],
+            "vol": tsp["vol"],
+            "pages": tsp["pages"],
+            "habit": tsp["habit"],
+            "dist": tsp["dist"],
+            "native": tsp["native"],
+            "locations": tsp["locations"],
+            "morph": tsp["morph"],
+            "desc": tsp["desc"],
+        }
+        if matched_sid:
+            # Prefer longer/richer entry if same species appears twice
+            if matched_sid not in hktree_sp_overlay or len(tree_card["desc"]) > len(hktree_sp_overlay[matched_sid]["desc"]):
+                hktree_sp_overlay[matched_sid] = tree_card
+        else:
+            # Ornamental HK tree species not in FOHK CSV -> add into encrypted vault index!
+            slug = re.sub(r"[^a-z0-9]+", "_", tk).strip("_")
+            if not slug or slug in hktree_new_sp_ids_seen:
+                continue
+            hktree_new_sp_ids_seen.add(slug)
+            sid = f"S_HKTREE_{slug}"
+            # Resolve Family & Genus
+            fk_norm = norm_family_key(tsp["famSci"]) if tsp["famSci"] else ""
+            fid = fam_key_to_id.get(fk_norm, "")
+            if not fid and tsp["famZh"]:
+                for fobj in families.values():
+                    if fobj.get("zhHK") == tsp["famZh"] or fobj.get("zhSZ") == tsp["famZh"]:
+                        fid = fobj["id"]
+                        break
+            gk_norm = norm_genus_key(tsp["sci"])
+            gid = gen_key_to_id.get(gk_norm, "")
+            if not fid and gid and gid in genera:
+                fid = genera[gid].get("familyId", "")
+            sci_short = " ".join(tsp["sci"].split()[:2])
+            nat_lbl = "原生" if tsp["native"] == "是" else "栽培"
+            pt_lbl = "被子植物（單子葉植物）" if tsp["famSci"] in ("Arecaceae", "Asparagaceae", "Musaceae", "Strelitziaceae", "Poaceae") else (
+                "裸子植物" if tsp["famSci"] in ("Cycadaceae", "Araucariaceae", "Pinaceae", "Cupressaceae", "Podocarpaceae") else "被子植物（雙子葉植物）"
+            )
+            hktree_new_sp_index.append({
+                "id": sid,
+                "hk": 1,
+                "c": -1,
+                "fid": fid,
+                "gid": gid,
+                "sci": tsp["sci"],
+                "sShort": sci_short,
+                "zhHK": tsp["zh"] or sci_short,
+                "zhSZ": "",
+                "en": "",
+                "src": "hktree",
+                "nat": nat_lbl,
+                "pt": pt_lbl,
+                "fern": 0,
+                "c96": 0,
+                "c586": 0,
+                "fl": [],
+                "fr": [],
+                "img": 0,
+                "apg": tsp["famSci"] or "",
+                "apgZh": tsp["famZh"] or "",
+                "apgDiff": 0,
+                "syns": [],
+                "tr": [],
+                "io": {},
+                "hasHkTree": 1,
+            })
+            hktree_new_sp_detail[sid] = {
+                "id": sid,
+                "isHK": True,
+                "familyId": fid,
+                "genusId": gid,
+                "sci": tsp["sci"],
+                "sciShort": sci_short,
+                "zhHK": tsp["zh"] or sci_short,
+                "zhSZ": "",
+                "en": "",
+                "src": "hktree",
+                "zhSrc": "hktree",
+                "plantType": pt_lbl,
+                "isFern": False,
+                "native": nat_lbl,
+                "cap96": False,
+                "cap586": False,
+                "rpphk": "",
+                "flText": "",
+                "frText": "",
+                "flMonths": [],
+                "frMonths": [],
+                "illus": "",
+                "illusDesc": "",
+                "synonyms": [],
+                "fohk": None,
+                "fosz": None,
+                "traits": [],
+                "traitSnippets": {},
+                "indOrgans": {},
+                "quickId": {k: [] for k in ("growthForm", "climbingMethod", "habitats", "leafArrangement", "leafType", "leafIndumentum", "leafShape", "leafMargin", "leafTexture", "plantSex", "flowerColor", "inflPosition", "inflType", "fruitType", "fruitColor", "fruitShape")},
+                "hkTree": tree_card,
+            }
+
+    vault_hktrees_payload = {
+        "version": "1.0",
+        "source": "《香港觀賞樹木彙編》第 1–3 冊（歐陽卓立著 · 香港自然探索學會）",
+        "stats": {
+            "families": len(hktree_fam_guides),
+            "genera": len(hktree_gen_guides),
+            "matchedSpecies": len(hktree_sp_overlay),
+            "newSpecies": len(hktree_new_sp_index),
+            "totalSpecies": len(hktree_sp_overlay) + len(hktree_new_sp_index),
+            "volumes": hk_trees_raw["stats"]["volumes"],
+        },
+        "familyGuides": hktree_fam_guides,
+        "genusGuides": hktree_gen_guides,
+        "speciesOverlay": hktree_sp_overlay,
+        "newSpeciesIndex": hktree_new_sp_index,
+        "newSpeciesDetail": hktree_new_sp_detail,
+    }
+    print(
+        f"      HK Ornamental Trees matched: {len(hktree_fam_guides)} fams, {len(hktree_gen_guides)} gens, "
+        f"{len(hktree_sp_overlay)} matched existing sps + {len(hktree_new_sp_index)} new ornamental sps!"
+    )
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
-        "version": "1.0",
+        "version": "1.1",
         "stats": {
             "hkFamiliesTotal": sum(1 for f in families.values() if f["isHK"]),
             "hkGeneraTotal": sum(1 for g in genera.values() if g["isHK"]),
-            "hkSpeciesTotal": len(hk_sps_all),
+            "hkSpeciesTotal": len(hk_sps_all) + len(hktree_new_sp_index),
             "hkFerns": sum(1 for s in hk_sps_all if s["isFern"]),
             "kfbgFernSpecies": sum(1 for s in hk_sps_all if s.get("zhSrc") == "kfbg"),
+            "kfbgExcelSpecies": sum(1 for s in hk_sps_all if s.get("inKfbgExcel")),
+            "taiwanFernMatched": sum(1 for s in hk_sps_all if s.get("zhTW")),
             "kfbgFernFamKeys": sum(1 for f in families_detail_out.values() if f.get("zhSrc") == "kfbg" and f.get("keyZh")),
             "kfbgFernGenKeys": sum(1 for g in genera_detail_out.values() if g.get("zhSrc") == "kfbg" and g.get("keyZh")),
             "fernTraits": len(fern_trait_ids),
@@ -2579,6 +2938,10 @@ def main() -> None:
             "dictZhLinked": botanical_dict["stats"]["zhLinked"],
             "latinTerms": latin_dict["stats"]["totalTerms"],
             "latinLore": latin_dict["stats"]["totalLore"],
+            "hkTreesFamilies": len(hktree_fam_guides),
+            "hkTreesGenera": len(hktree_gen_guides),
+            "hkTreesSpecies": len(hktree_sp_overlay) + len(hktree_new_sp_index),
+            "hkTreesNewSpecies": len(hktree_new_sp_index),
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -2592,6 +2955,7 @@ def main() -> None:
         "generaDetail": vault_kfbg_genera_det,
         "speciesIndex": vault_kfbg_species_idx,
         "speciesDetail": vault_kfbg_species_det,
+        "fernMetaById": vault_fern_meta_by_id,
         "extraFernTraits": vault_extra_fern_traits,
         "familyGuides": vault_kfbg_family_guides,
         "apg4Rows": vault_kfbg_apg4_rows,
@@ -2779,7 +3143,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.5.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.6.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -2789,6 +3153,9 @@ def main() -> None:
     )
     sizes["vault_latin_dict.enc"] = encrypt_json_to_vault(
         latin_dict, OUT_DIR / "vault_latin_dict.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
+    sizes["vault_hktrees.enc"] = encrypt_json_to_vault(
+        vault_hktrees_payload, OUT_DIR / "vault_hktrees.enc", vault_enc_key, vault_mac_key, vault_salt
     )
 
     chunk_files = []
@@ -2802,7 +3169,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.5.0",
+        "appVersion": "3.6.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -2834,6 +3201,7 @@ def main() -> None:
             "data/vault_kfbg.enc",
             "data/vault_en_dict.enc",
             "data/vault_latin_dict.enc",
+            "data/vault_hktrees.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

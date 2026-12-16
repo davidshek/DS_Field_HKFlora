@@ -13,6 +13,7 @@ import {
   getTaxonTags,
   isBookmarked,
   isInCompare,
+  isKnown,
   isSeen,
   PHOTO_SHOTS,
   saveLocal,
@@ -23,6 +24,7 @@ import {
 import { normalizeSearch } from '../s2t.js';
 import { navigate, taxonUrl } from '../router.js';
 import { openTagModal } from '../tagModal.js';
+import { isVaultUnlocked } from '../vault.js';
 
 const ui = {
   query: '',
@@ -32,6 +34,7 @@ const ui = {
   coreOnly: false,
   protectedOnly: false,
   fernOnly: false,
+  knownOnly: false,
   flowerMonth: 0,    // 0 = all, 1..12
   fruitMonth: 0,     // 0 = all, 1..12
   apgFilter: '',     // Exact APG IV family filter when drilled down from comparison table
@@ -43,6 +46,7 @@ const ui = {
 function srcBadge(src, isHK) {
   if (src === 'both') return `<span class="badge badge-both">中英對照</span>`;
   if (src === 'kfbg') return `<span class="badge badge-fern">🌿 香港蕨類誌</span>`;
+  if (src === 'hktree') return `<span class="badge badge-native">🌳 觀賞樹木彙編</span>`;
   if (isHK) return `<span class="badge badge-hk">僅香港英誌</span>`;
   return `<span class="badge badge-sz">僅深圳中誌</span>`;
 }
@@ -148,6 +152,7 @@ export async function renderBrowseView(root, params) {
             <button type="button" class="pill ${ui.native === '原生' ? 'active' : ''}" data-filter="native">原生植物</button>
             <button type="button" class="pill ${ui.protectedOnly ? 'active' : ''}" data-filter="protected">⚖️ 法例保護 (Cap 96/586)</button>
             <button type="button" class="pill ${ui.fernOnly ? 'active' : ''}" data-filter="fern">🌿 蕨類</button>
+            <button type="button" class="pill ${ui.knownOnly ? 'active' : ''}" data-filter="known">🎓 已認得</button>
             <button type="button" class="pill ${ui.flowerMonth === curMonth ? 'active' : ''}" data-filter="curFlowerMonth">🌸 本月開花 (${curMonth}月)</button>
             <select id="browse-month" class="pill" aria-label="篩選開花月份">
               <option value="0" ${ui.flowerMonth === 0 ? 'selected' : ''}>全部花期</option>
@@ -244,6 +249,7 @@ export async function renderBrowseView(root, params) {
     else if (f === 'native') ui.native = ui.native === '原生' ? 'all' : '原生';
     else if (f === 'protected') ui.protectedOnly = !ui.protectedOnly;
     else if (f === 'fern') ui.fernOnly = !ui.fernOnly;
+    else if (f === 'known') ui.knownOnly = !ui.knownOnly;
     else if (f === 'curFlowerMonth') ui.flowerMonth = ui.flowerMonth === curMonth ? 0 : curMonth;
     else if (f === 'curFruitMonth') ui.fruitMonth = ui.fruitMonth === curMonth ? 0 : curMonth;
     ui.limit = 60;
@@ -466,6 +472,7 @@ function renderResults(root) {
       if (ui.native !== 'all' && s.nat !== ui.native) return false;
       if (ui.protectedOnly && !s.c96 && !s.c586) return false;
       if (ui.fernOnly && !s.fern) return false;
+      if (ui.knownOnly && !isKnown(s.id)) return false;
       if (ui.flowerMonth && !(s.fl && s.fl.includes(ui.flowerMonth))) return false;
       if (ui.fruitMonth && !(s.fr && s.fr.includes(ui.fruitMonth))) return false;
       if (ui.apgFilter && (s.apg || '').toLowerCase() !== ui.apgFilter.toLowerCase()) return false;
@@ -546,15 +553,19 @@ function renderResults(root) {
     }
     const fam = state.famById.get(item.fid);
     const seen = isSeen(item.id);
+    const known = isKnown(item.id);
     const inCmp = isInCompare(item.id);
     const pr = getEffectivePhotoRecord('species', item.id);
+    const unlocked = isVaultUnlocked();
+    const twDiff = unlocked && item.zhTW && item.zhTW !== zh;
     return `
       <article class="taxon-card" data-open="${taxonUrl('species', item.id)}">
         <div class="taxon-card-head">
           <div>
-            <div class="taxon-zh">${esc(zh || item.sShort)} ${saved ? '★' : ''} ${seen ? '✓' : ''}</div>
+            <div class="taxon-zh">${esc(zh || item.sShort)} ${saved ? '<span title="已收藏">★</span>' : ''} ${seen ? '<span title="已見過">✓</span>' : ''} ${known ? '<span class="known-logo" title="已認得">🎓</span>' : ''}</div>
             <div class="taxon-sci">${esc(item.sShort || item.sci)}</div>
             ${item.en ? `<div class="taxon-en">${esc(item.en)}</div>` : ''}
+            ${unlocked && item.zhTW ? `<div class="taxon-tw-sub" style="font-size:0.78rem; color:${twDiff ? 'var(--ochre)' : 'var(--ink-3)'}; margin-top:2px;">🇹🇼 台灣名：<strong>${esc(item.zhTW)}</strong>${twDiff ? '（港台異名）' : ''}</div>` : ''}
           </div>
           ${srcBadge(item.src, item.hk)}
         </div>
@@ -564,7 +575,9 @@ function renderResults(root) {
           ${item.nat === '原生' ? `<span class="badge badge-native">原生</span>` : item.nat ? `<span class="badge badge-exotic">${esc(item.nat)}</span>` : ''}
           ${item.c96 ? `<span class="badge badge-protected">Cap 96</span>` : ''}
           ${item.c586 ? `<span class="badge badge-protected">Cap 586</span>` : ''}
-          ${item.fern ? `<span class="badge badge-fern">蕨類</span>` : ''}
+          ${item.fern ? `<span class="badge badge-fern">蕨類${unlocked && item.kfbgNo ? ` · KFBG ${esc(item.kfbgNo)}` : ''}</span>` : ''}
+          ${unlocked && item.hasHkTree && item.src !== 'hktree' ? `<span class="badge badge-native" title="收錄於《香港觀賞樹木彙編》">🌳 觀賞樹木</span>` : ''}
+          ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
           ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
           ${item.img ? `<span class="badge badge-sz" title="備有香港標本館插圖">🖼️</span>` : ''}
           ${cardTags}

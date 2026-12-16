@@ -17,6 +17,7 @@ import {
   getFamilyDetail,
   getFamilyGuides,
   getGenusDetail,
+  getHkTreeGuide,
   getLatinDict,
   getSightingsForTaxon,
   getSpeciesDetail,
@@ -24,6 +25,7 @@ import {
   getTaxonTags,
   isBookmarked,
   isInCompare,
+  isKnown,
   isSectionCollapsed,
   isSeen,
   isVaultUnlocked,
@@ -36,12 +38,13 @@ import {
   taxonDisplayZh,
   toggleBookmark,
   toggleCompare,
+  toggleKnown,
   togglePhotoShot,
   togglePhotoTrait,
   toggleSectionCollapsed,
   toggleSeen,
 } from '../store.js';
-import { navigate, taxonUrl } from '../router.js';
+import { getBackTarget, goBack, navigate, taxonUrl } from '../router.js';
 import { QUICK_ID_SCHEMA } from '../compareModal.js';
 import { openLightbox, openSightingModal } from './notebookView.js';
 import { openTagModal } from '../tagModal.js';
@@ -109,6 +112,7 @@ export async function renderDetailView(root, rank, id, params) {
   const gen = rank === 'species' ? state.genById.get(detail.genusId) : null;
   const bookmarked = isBookmarked(rank, id);
   const seen = rank === 'species' ? isSeen(id) : false;
+  const known = rank === 'species' ? isKnown(id) : false;
   const inCmp = rank === 'species' ? isInCompare(id) : false;
   const extLinks = buildExternalLinks(rank, detail);
   const sightings = getSightingsForTaxon(id);
@@ -228,6 +232,8 @@ export async function renderDetailView(root, rank, id, params) {
     ? renderTaxonFieldGuideCard(rank, detail, guideData, regKey)
     : renderSpeciesQuickIdCard(detail, photoRec, regKey);
   const vaultOpen = isVaultUnlocked();
+  const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
+  const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
   const etymSci = (detail.sciShort || detail.sci || '').trim();
   const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
@@ -239,27 +245,33 @@ export async function renderDetailView(root, rank, id, params) {
   const indTraits = matchedTraits.filter((t) => t.organ === 'indumentum');
   const fernTraits = matchedTraits.filter((t) => t.organ === 'fern');
   const allCollapsed = pageSectionKeys.length > 0 && pageSectionKeys.every((k) => isSectionCollapsed(k));
+  const backTarget = getBackTarget();
 
   root.innerHTML = `
-    <nav class="breadcrumb" aria-label="分類階層">
-      <a href="#/browse">香港植物</a>
-      ${fam ? `<span>›</span><a href="${taxonUrl('family', fam.id)}">${esc(taxonDisplayZh(fam) || fam.sci)} (${esc(fam.sci)})</a>` : ''}
-      ${gen ? `<span>›</span><a href="${taxonUrl('genus', gen.id)}">${esc(taxonDisplayZh(gen) || gen.sci)} (<span class="sci-name">${esc(gen.sci)}</span>)</a>` : ''}
-      <span>›</span><strong>${esc(zhTitle || detail.sci)}</strong>
-    </nav>
+    <div class="detail-nav-bar" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px;">
+      <button type="button" id="btn-detail-back" class="btn btn-sm btn-soft" title="${esc(backTarget.label)}（保留原本位置）">← ${esc(backTarget.label)}</button>
+      <nav class="breadcrumb" aria-label="分類階層" style="margin:0;">
+        <a href="#/browse">香港植物</a>
+        ${fam ? `<span>›</span><a href="${taxonUrl('family', fam.id)}">${esc(taxonDisplayZh(fam) || fam.sci)} (${esc(fam.sci)})</a>` : ''}
+        ${gen ? `<span>›</span><a href="${taxonUrl('genus', gen.id)}">${esc(taxonDisplayZh(gen) || gen.sci)} (<span class="sci-name">${esc(gen.sci)}</span>)</a>` : ''}
+        <span>›</span><strong>${esc(zhTitle || detail.sci)}</strong>
+      </nav>
+    </div>
 
     <header class="detail-header">
       <div class="detail-title-row">
         <div>
-          <h1 class="detail-zh">${esc(zhTitle || detail.sci)}</h1>
+          <h1 class="detail-zh">${esc(zhTitle || detail.sci)} ${known ? '<span class="known-logo" title="已認得">🎓</span>' : ''}</h1>
           <div class="detail-sci">${esc(detail.sci)}</div>
           ${detail.en ? `<div class="detail-en">${esc(detail.en)}</div>` : ''}
           ${detail.zhSZ && fmtZh(detail.zhSZ) !== detail.zhHK && detail.zhHK ? `<div class="detail-en">深圳植物誌名稱：${esc(fmtZh(detail.zhSZ))}</div>` : ''}
+          ${vaultOpen && detail.zhTW ? `<div class="detail-en" style="color:${detail.zhTW !== zhTitle ? 'var(--ochre)' : 'var(--ink-2)'}; font-weight:600;">🇹🇼 台灣名稱：${esc(detail.zhTW)}${detail.zhTW !== zhTitle ? '（港台異名）' : ''}${detail.twSci && detail.twSci.toLowerCase() !== (detail.sci || '').toLowerCase() ? ` <span style="font-weight:400; color:var(--ink-3);">· 台灣學名：<em>${esc(detail.twSci)}</em></span>` : ''}</div>` : ''}
         </div>
         <div class="detail-actions">
           <button type="button" id="btn-bm" class="btn ${bookmarked ? 'btn-ochre' : ''}">${bookmarked ? '★ 已收藏' : '☆ 收藏'}</button>
           <button type="button" id="btn-tags" class="btn ${taxonTags.length ? 'btn-soft' : ''}">🏷️ 標籤${taxonTags.length ? ` (${taxonTags.length})` : ''}</button>
           ${rank === 'species' ? `<button type="button" id="btn-seen" class="btn ${seen ? 'btn-primary' : ''}">${seen ? '✓ 已見過' : '○ 見過'}</button>` : ''}
+          ${rank === 'species' ? `<button type="button" id="btn-known" class="btn ${known ? 'btn-known' : ''}">${known ? '🎓 已認得' : '○ 認得'}</button>` : ''}
           ${rank === 'species' ? `<button type="button" id="btn-cmp" class="btn ${inCmp ? 'btn-ochre' : 'btn-soft'}">${inCmp ? '✓ 已在對比' : '⚖️ 加入對比'}</button>` : ''}
           ${(rank === 'family' || rank === 'genus') ? `<a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-soft">🔑 開啟檢索表</a>` : ''}
           <button type="button" id="btn-add-sighting" class="btn btn-soft">📍 位置與相片 (${sightings.length})</button>
@@ -270,7 +282,9 @@ export async function renderDetailView(root, rank, id, params) {
       ${renderApgSystemBox(rank, detail, fam)}
 
       <div class="detail-meta-strip">
-        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
+        ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
         ${detail.plantType ? `<span class="badge badge-sz">${esc(detail.plantType)}</span>` : ''}
         ${detail.native === '原生' ? `<span class="badge badge-native">香港原生</span>` : detail.native ? `<span class="badge badge-exotic">${esc(detail.native)}</span>` : ''}
         ${detail.cap96 ? `<span class="badge badge-protected">⚖️ Cap 96 保護植物</span>` : ''}
@@ -299,6 +313,7 @@ export async function renderDetailView(root, rank, id, params) {
     </div>
 
     ${guideHtml}
+    ${hkTreeHtml}
     ${etymHtml}
     ${photoHtml}
 
@@ -378,6 +393,9 @@ export async function renderDetailView(root, rank, id, params) {
   });
 
   // Bind main actions
+  root.querySelector('#btn-detail-back')?.addEventListener('click', () => {
+    goBack();
+  });
   root.querySelector('#btn-bm').addEventListener('click', () => {
     toggleBookmark(rank, id);
     renderDetailView(root, rank, id, params);
@@ -387,6 +405,10 @@ export async function renderDetailView(root, rank, id, params) {
   });
   root.querySelector('#btn-seen')?.addEventListener('click', () => {
     toggleSeen(id);
+    renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-known')?.addEventListener('click', () => {
+    toggleKnown(id);
     renderDetailView(root, rank, id, params);
   });
   root.querySelector('#btn-cmp')?.addEventListener('click', () => {
@@ -1161,19 +1183,26 @@ function renderChildrenList(rank, detail, regKey) {
           <div class="taxon-grid">
             ${sps.map((s) => {
               const inCmp = isInCompare(s.id);
+              const saved = isBookmarked('species', s.id);
+              const spSeen = isSeen(s.id);
+              const spKnown = isKnown(s.id);
               const pr = getEffectivePhotoRecord('species', s.id);
+              const unlocked = isVaultUnlocked();
               return `
                 <article class="taxon-card" data-open="${taxonUrl('species', s.id)}">
                   <div class="taxon-card-head">
                     <div>
-                      <div class="taxon-zh">${esc(taxonDisplayZh(s) || s.sShort)}</div>
+                      <div class="taxon-zh">${esc(taxonDisplayZh(s) || s.sShort)} ${saved ? '<span title="已收藏">★</span>' : ''} ${spSeen ? '<span title="已見過">✓</span>' : ''} ${spKnown ? '<span class="known-logo" title="已認得">🎓</span>' : ''}</div>
                       <div class="taxon-sci">${esc(s.sShort || s.sci)}</div>
                       ${s.en ? `<div class="taxon-en">${esc(s.en)}</div>` : ''}
+                      ${unlocked && s.zhTW ? `<div style="font-size:0.76rem; color:var(--ink-3); margin-top:2px;">🇹🇼 台灣名：${esc(s.zhTW)}</div>` : ''}
                     </div>
-                    <span class="badge ${s.src === 'both' ? 'badge-both' : 'badge-hk'}">${s.src === 'both' ? '雙語' : '香港'}</span>
+                    <span class="badge ${s.src === 'both' ? 'badge-both' : s.src === 'kfbg' ? 'badge-fern' : s.src === 'hktree' ? 'badge-native' : 'badge-hk'}">${s.src === 'both' ? '雙語' : s.src === 'kfbg' ? '蕨類誌' : s.src === 'hktree' ? '觀賞樹' : '香港'}</span>
                   </div>
                   <div class="taxon-actions-row">
                     <button type="button" class="btn btn-sm ${inCmp ? 'btn-ochre' : ''}" data-child-cmp="${s.id}">${inCmp ? '✓ 對比中' : '⚖️ 對比'}</button>
+                    ${spKnown ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
+                    ${spSeen ? `<span class="badge badge-both">✓ 已見</span>` : ''}
                     ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
                   </div>
                 </article>`;
@@ -1289,5 +1318,44 @@ function renderLatinEtymologyInner(rank, sci) {
     <div style="margin-top:8px; font-size:0.75rem; color:var(--ink-3);">
       出處：<em>The Names of Plants</em> · <em>Plant Names Simplified</em> · <em>A Portable Latin for Gardeners</em> · <em>The Complete Language of Flowers</em>（點擊任一拉丁詞組可即時展開詞典深查）
     </div>
+  `;
+}
+
+// ---------------- v3.6.0 Collapsible 《香港觀賞樹木彙編》 Reference Card (Vault-Gated) ----------------
+function renderHkTreeCard(rank, info, regKey) {
+  if (!info || !info.desc) return '';
+  const cKey = regKey('sec_hktree');
+  const collapsed = isSectionCollapsed(cKey);
+  const rankTag = rank === 'family' ? '科簡介' : rank === 'genus' ? '屬簡介' : '樹種詳情';
+  const volLabel = `第 ${info.vol} 冊 p.${info.pages}`;
+  const paras = String(info.desc || '').split('\n').map((p) => p.trim()).filter(Boolean);
+
+  return `
+    <section class="card hktree-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-bottom:14px; border-left:4px solid var(--primary);">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1rem;">🌳 香港觀賞樹木彙編 · ${rankTag}</h3>
+          <span class="badge badge-native">${esc(volLabel)}</span>
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        ${rank === 'species' ? `
+          <div class="pill-bar" style="gap:6px; margin-bottom:10px;">
+            ${info.habit ? `<span class="badge badge-both">習性：${esc(info.habit)}</span>` : ''}
+            ${info.dist ? `<span class="badge badge-sz">分佈：${esc(info.dist)}</span>` : ''}
+            ${info.native ? `<span class="badge ${info.native === '是' ? 'badge-native' : 'badge-exotic'}">原生種：${esc(info.native)}</span>` : ''}
+            ${(info.locations || []).map((loc) => `<span class="badge badge-direct">📍 ${esc(loc)}</span>`).join('')}
+          </div>` : ''}
+        <div style="display:grid; gap:8px; font-size:0.9rem; line-height:1.68; color:var(--ink);">
+          ${paras.map((p) => `<p style="margin:0;">${esc(p)}</p>`).join('')}
+        </div>
+        <div style="margin-top:10px; font-size:0.76rem; color:var(--ink-3);">
+          出處：《香港觀賞樹木彙編》${esc(volLabel)}（歐陽卓立著 · 香港自然探索學會，由高清內頁離線辨識整理）
+        </div>
+      </div>
+    </section>
   `;
 }

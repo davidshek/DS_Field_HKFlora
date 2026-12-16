@@ -643,7 +643,7 @@ export function openFieldNoteModal(initial = {}, onSaved = null) {
           await loadAndApplyKfbgVault();
           dlg.close();
           window.dispatchEvent(new CustomEvent('flora:vault-changed'));
-          showToast('🔓 已解鎖進階功能（KFBG 蕨類誌、術語詞典、拉丁詞源）！', 3400);
+          showToast('🔓 已解鎖進階功能（KFBG 蕨類誌、台灣名、香港觀賞樹木彙編、術語詞典、拉丁詞源）！', 3400);
           return;
         }
       }
@@ -729,6 +729,7 @@ export function renderNotebookView(root, params) {
   const photoEntries = getAllPhotographedTaxonKeys();
   const bmCount = Object.keys(state.bookmarks).length;
   const seenCount = Object.keys(state.seen).length;
+  const knownCount = Object.keys(state.known).length;
   const tagCount = getAllTagStats().length;
 
   root.innerHTML = `
@@ -763,7 +764,7 @@ export function renderNotebookView(root, params) {
       <button type="button" class="organ-tab ${ui.tab === 'sightings' ? 'active' : ''}" data-nbtab="sightings">📍 位置相片筆記 (${sightingsCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'notes' ? 'active' : ''}" data-nbtab="notes">📝 野外學習筆記 (${fieldNotesCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'progress' ? 'active' : ''}" data-nbtab="progress">📊 進度統計</button>
-      <button type="button" class="organ-tab ${ui.tab === 'saved' ? 'active' : ''}" data-nbtab="saved">🏷️ 標籤 (${tagCount}) ／ ★ 收藏 (${bmCount}) ／ 已見 (${seenCount})</button>
+      <button type="button" class="organ-tab ${ui.tab === 'saved' ? 'active' : ''}" data-nbtab="saved">🏷️ 標籤 (${tagCount}) ／ ★ 收藏 (${bmCount}) ／ 已見 (${seenCount}) ／ 🎓 認得 (${knownCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'offline' ? 'active' : ''}" data-nbtab="offline">📦 備份與離線包</button>
     </div>
 
@@ -973,6 +974,7 @@ function renderProgressTab(body, root) {
 
   // Compute exact sets of HK species across every user action
   const seenSpSet = new Set();
+  const knownSpSet = new Set();
   const photoSpSet = new Set();
   const completePhotoSpSet = new Set();
   const noteSpSet = new Set();
@@ -983,6 +985,8 @@ function renderProgressTab(body, root) {
 
   const seenFamSet = new Set();
   const seenGenSet = new Set();
+  const knownFamSet = new Set();
+  const knownGenSet = new Set();
   const photoFamSet = new Set();
   const photoGenSet = new Set();
 
@@ -993,7 +997,7 @@ function renderProgressTab(body, root) {
   // Per-family & per-group counters
   const famStats = new Map();
   for (const f of hkFamilies) {
-    famStats.set(f.id, { fam: f, total: f.sCnt || 0, seen: 0, photo: 0, note: 0, sighting: 0 });
+    famStats.set(f.id, { fam: f, total: f.sCnt || 0, seen: 0, known: 0, photo: 0, note: 0, sighting: 0 });
   }
 
   const groupDefs = [
@@ -1004,7 +1008,7 @@ function renderProgressTab(body, root) {
     { key: 'native', label: '🇭🇰 香港原生植物', test: (s) => s.nat === '原生' },
     { key: 'protected', label: '⚖️ 法例受保護 (Cap 96/586)', test: (s) => !!(s.c96 || s.c586) },
   ];
-  const groupStats = groupDefs.map((g) => ({ ...g, total: 0, seen: 0, photo: 0, note: 0 }));
+  const groupStats = groupDefs.map((g) => ({ ...g, total: 0, seen: 0, known: 0, photo: 0, note: 0 }));
 
   const sightingBySp = new Set(
     state.sightings.filter((sg) => sg.taxonId && (sg.rank || 'species') === 'species').map((sg) => sg.taxonId)
@@ -1013,6 +1017,7 @@ function renderProgressTab(body, root) {
 
   for (const s of hkSpecies) {
     const isS = !!state.seen[s.id];
+    const isK = !!state.known[s.id];
     const pr = getEffectivePhotoRecord('species', s.id);
     const isP = pr.hasAny;
     const isN = !!state.notes[`species:${s.id}`];
@@ -1024,6 +1029,11 @@ function renderProgressTab(body, root) {
       seenSpSet.add(s.id);
       if (s.fid) seenFamSet.add(s.fid);
       if (s.gid) seenGenSet.add(s.gid);
+    }
+    if (isK) {
+      knownSpSet.add(s.id);
+      if (s.fid) knownFamSet.add(s.fid);
+      if (s.gid) knownGenSet.add(s.gid);
     }
     if (isP) {
       photoSpSet.add(s.id);
@@ -1038,11 +1048,12 @@ function renderProgressTab(body, root) {
     if (isSg) sightingSpSet.add(s.id);
     if (isBm) bookmarkSpSet.add(s.id);
     if (isTg) taggedSpSet.add(s.id);
-    if (isS || isP || isN || isSg || isBm || isTg) anyEngagedSpSet.add(s.id);
+    if (isS || isK || isP || isN || isSg || isBm || isTg) anyEngagedSpSet.add(s.id);
 
     const fs = famStats.get(s.fid);
     if (fs) {
       if (isS) fs.seen++;
+      if (isK) fs.known++;
       if (isP) fs.photo++;
       if (isN) fs.note++;
       if (isSg) fs.sighting++;
@@ -1052,6 +1063,7 @@ function renderProgressTab(body, root) {
       if (gs.test(s)) {
         gs.total++;
         if (isS) gs.seen++;
+        if (isK) gs.known++;
         if (isP) gs.photo++;
         if (isN) gs.note++;
       }
@@ -1068,14 +1080,14 @@ function renderProgressTab(body, root) {
   const terms = getSearchTerms();
   let famRows = Array.from(famStats.values());
   if (ui.progFamFilter === 'active' && !terms.length) {
-    famRows = famRows.filter((r) => r.seen > 0 || r.photo > 0 || r.note > 0 || r.sighting > 0);
+    famRows = famRows.filter((r) => r.seen > 0 || r.known > 0 || r.photo > 0 || r.note > 0 || r.sighting > 0);
   }
   if (terms.length) {
     famRows = famRows.filter((r) => matchesTaxonItem(r.fam, '', terms));
   }
   famRows.sort((a, b) => {
-    const scoreA = a.photo * 3 + a.seen * 2 + a.note + a.sighting;
-    const scoreB = b.photo * 3 + b.seen * 2 + b.note + b.sighting;
+    const scoreA = a.known * 3 + a.photo * 3 + a.seen * 2 + a.note + a.sighting;
+    const scoreB = b.known * 3 + b.photo * 3 + b.seen * 2 + b.note + b.sighting;
     if (scoreB !== scoreA) return scoreB - scoreA;
     return b.total - a.total;
   });
@@ -1110,13 +1122,14 @@ function renderProgressTab(body, root) {
         </div>
 
         <div class="prog-cards-grid">
+          ${renderProgCard('🎓', '已認得物種', knownSpSet.size, totalSp, `涵蓋 ${knownFamSet.size}/${totalFam} 科 · ${knownGenSet.size}/${totalGen} 屬`, '#0E7490')}
           ${renderProgCard('✓', '已見過物種', seenSpSet.size, totalSp, `涵蓋 ${seenFamSet.size}/${totalFam} 科 · ${seenGenSet.size}/${totalGen} 屬`, 'var(--primary)')}
           ${renderProgCard('📷', '已攝影打卡物種', photoSpSet.size, totalSp, `7 部位拍齊 ${completePhotoSpSet.size} 種 · ${photoFamSet.size} 科`, 'var(--ochre)')}
           ${renderProgCard('📝', '已寫個人筆記', noteSpSet.size, totalSp, `另含 ${famGenNoteCount} 筆科屬速記 · ${genericNoteCount} 篇通用野外筆記`, '#2B6CB0')}
           ${renderProgCard('📍', '已記發現地點／相片', sightingSpSet.size, totalSp, `共 ${state.sightings.length} 筆紀錄 · ${totalPhotosUploaded} 張實拍相`, '#2F855A')}
           ${renderProgCard('🏷️', '已加自訂標籤物種', taggedSpSet.size, totalSp, `共建立 ${allTagStats.length} 個個人標籤`, '#6B46C1')}
           ${renderProgCard('★', '已收藏物種', bookmarkSpSet.size, totalSp, `全部收藏共 ${Object.keys(state.bookmarks).length} 項（含科／屬）`, '#B7791F')}
-          ${renderProgCard('🌿', '綜合參與覆蓋', anyEngagedSpSet.size, totalSp, '見過、影過、記地點、筆記、標籤或收藏其一', 'var(--primary)')}
+          ${renderProgCard('🌿', '綜合參與覆蓋', anyEngagedSpSet.size, totalSp, '認得、見過、影過、記地點、筆記、標籤或收藏其一', 'var(--primary)')}
         </div>
       </section>
 
@@ -1150,6 +1163,7 @@ function renderProgressTab(body, root) {
               <tr>
                 <th>植物類群</th>
                 <th>全港種數</th>
+                <th>🎓 已認得</th>
                 <th>✓ 已見過</th>
                 <th>📷 已影過</th>
                 <th>📝 已寫筆記</th>
@@ -1160,6 +1174,10 @@ function renderProgressTab(body, root) {
                 <tr>
                   <td><strong>${esc(g.label)}</strong></td>
                   <td>${g.total}</td>
+                  <td>
+                    <div style="font-weight:700; color:#0E7490;">${g.known} <span style="font-weight:400; color:var(--ink-3);">(${pctStr(g.known, g.total)})</span></div>
+                    <div class="prog-bar-wrap" style="height:5px; margin-top:3px;"><div class="prog-bar-fill" style="width:${pctNum(g.known, g.total)}%; background:#0E7490;"></div></div>
+                  </td>
                   <td>
                     <div style="font-weight:700; color:var(--primary);">${g.seen} <span style="font-weight:400; color:var(--ink-3);">(${pctStr(g.seen, g.total)})</span></div>
                     <div class="prog-bar-wrap" style="height:5px; margin-top:3px;"><div class="prog-bar-fill" style="width:${pctNum(g.seen, g.total)}%;"></div></div>
@@ -1192,6 +1210,7 @@ function renderProgressTab(body, root) {
                 <tr>
                   <th>香港植物誌科</th>
                   <th>種數</th>
+                  <th>🎓 已認得</th>
                   <th>✓ 已見過</th>
                   <th>📷 已影過</th>
                   <th>📝 筆記</th>
@@ -1206,6 +1225,7 @@ function renderProgressTab(body, root) {
                       <span class="sci-name" style="font-size:0.8rem; color:var(--ink-3); margin-left:4px;">${esc(r.fam.sci)}</span>
                     </td>
                     <td>${r.total}</td>
+                    <td><strong style="color:#0E7490;">${r.known}</strong> <span style="font-size:0.78rem; color:var(--ink-3);">(${pctStr(r.known, r.total)})</span></td>
                     <td><strong>${r.seen}</strong> <span style="font-size:0.78rem; color:var(--ink-3);">(${pctStr(r.seen, r.total)})</span></td>
                     <td><strong style="color:var(--ochre);">${r.photo}</strong> <span style="font-size:0.78rem; color:var(--ink-3);">(${pctStr(r.photo, r.total)})</span></td>
                     <td>${r.note}</td>
@@ -1645,6 +1665,9 @@ function renderSavedTab(body, root) {
   const seenIds = Object.keys(state.seen).filter((sid) =>
     matchesTaxonItem(state.spById.get(sid), state.seen[sid]?.date || '', terms)
   );
+  const knownIds = Object.keys(state.known).filter((sid) =>
+    matchesTaxonItem(state.spById.get(sid), state.known[sid]?.date || '', terms)
+  );
 
   const noteItems = Object.entries(state.notes)
     .filter(([, text]) => (text || '').trim().length > 0)
@@ -1690,6 +1713,18 @@ function renderSavedTab(body, root) {
               return `<a href="${taxonUrl(b.rank, b.id)}" class="example-chip">${esc(taxonDisplayZh(item) || item.sci)} <span class="sci-name">${esc(item.sShort || item.sci)}</span></a>`;
             }).join('')}
           </div>` : `<p style="font-size:0.86rem; color:var(--ink-3); margin:0;">${terms.length ? '搜尋無符合嘅收藏項目。' : '尚未有收藏項目。於任何科／屬／種詳情頁按「☆ 收藏」即可加入。'}</p>`}
+      </section>
+
+      <section class="card">
+        <h3 style="margin:0 0 10px; color:#0E7490;">🎓 已認得植物清單（${knownIds.length}）</h3>
+        ${knownIds.length ? `
+          <div class="pill-bar">
+            ${knownIds.map((sid) => {
+              const s = state.spById.get(sid);
+              if (!s) return '';
+              return `<a href="${taxonUrl('species', sid)}" class="example-chip">🎓 ${esc(taxonDisplayZh(s) || s.sShort)} <span class="sci-name">${esc(s.sShort)}</span> <span style="opacity:0.65; font-size:0.74rem;">${esc(state.known[sid]?.date || '')}</span></a>`;
+            }).join('')}
+          </div>` : `<p style="font-size:0.86rem; color:var(--ink-3); margin:0;">${terms.length ? '搜尋無符合嘅已認得物種。' : '尚未有「🎓 已認得」紀錄。於任何植物種詳情頁點按「○ 認得」即可加入！'}</p>`}
       </section>
 
       <section class="card">
@@ -1891,7 +1926,7 @@ function renderOfflineBackupTab(body, root) {
     } else {
       let cache = null;
       if (typeof caches !== 'undefined') {
-        try { cache = await caches.open('hk-flora-v12'); } catch (_) {}
+        try { cache = await caches.open('hk-flora-v13'); } catch (_) {}
       }
       let done = 0;
       for (const a of assets) {

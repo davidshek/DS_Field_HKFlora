@@ -186,6 +186,7 @@ OCR_EXACT_FIXES: list[tuple[str, str]] = [
     ("松叶科", "松叶蕨科"),
     ("铁线藥科", "铁线蕨科"),
     ("铁线X科", "铁线蕨科"),
+    ("团羽铁线意", "团羽铁线蕨"),
     ("铁角彦科", "铁角蕨科"),
     ("铁角科", "铁角蕨科"),
     ("蹄盖6科", "蹄盖蕨科"),
@@ -702,10 +703,10 @@ def _find_species_blocks(g_lines: list[str], g_sci: str) -> list[dict[str, Any]]
     g_prefix = g_sci[:4]
     # Matches either start-of-line citation OR inline `9. 镰叶铁角蕨 ... Asplenium falcatum Lam. ...`
     cit_rx = re.compile(
-        rf"^(?:##\s*)?(?P<pre>.*?\s+)?(?P<gen>{re.escape(g_prefix)}[A-Za-z\-]*)\s+(?P<ep>[a-z][a-z\-]+(?:\s+(?:var\.|subsp\.|f\.)\s+[a-z][a-z\-]+)?)\s+(?P<rest>[A-Z\(].*)$"
+        rf"^(?:##\s*)?(?P<pre>.*?\s+)?(?P<gen>{re.escape(g_prefix)}[A-Za-z\-]*)\s+(?P<ep>[a-z][a-z\-\u2013]+(?:\s+(?:var\.|subsp\.|f\.)\s+[a-z][a-z\-\u2013]+)?)\s+(?P<rest>[A-Z\(].*)$"
     )
     var_rx = re.compile(
-        rf"^(?:##\s*)?(?P<pre>.*?\s+)?(?P<gen>{re.escape(g_sci[0])}\.)\s+(?P<ep>[a-z][a-z\-]+\s+var\.\s+[a-z][a-z\-]+)\s+(?P<rest>[A-Z\(].*)$"
+        rf"^(?:##\s*)?(?P<pre>.*?\s+)?(?P<gen>{re.escape(g_sci[0])}\.)\s+(?P<ep>[a-z][a-z\-\u2013]+\s+var\.\s+[a-z][a-z\-\u2013]+)\s+(?P<rest>[A-Z\(].*)$"
     )
 
     def next_nonempty(idx: int) -> str:
@@ -734,7 +735,7 @@ def _find_species_blocks(g_lines: list[str], g_sci: str) -> list[dict[str, Any]]
         if m or mv:
             mm = m or mv
             pre = (mm.group("pre") or "").strip()
-            ep = mm.group("ep")
+            ep = mm.group("ep").replace("\u2013", "-")
             rest = mm.group("rest")
             # Reject prose mentions (e.g. `与华南马尾杉形体相近的为...` or `本种形体酷似...`)
             if pre and (len(pre) > 75 or "。" in pre or "，" in pre or "形体" in pre or "近似" in pre or "相似" in pre):

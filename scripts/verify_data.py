@@ -170,17 +170,44 @@ def main() -> None:
                 txt = fp.read_text(encoding="utf-8", errors="ignore")
                 assert pw not in txt, f"CRITICAL: Passphrase found in tracked file {fp}!"
 
-    # Decrypt all 4 vaults & verify 100% lossless content restoration
+    # Decrypt all 5 vaults & verify 100% lossless content restoration
     v_chk = decrypt_vault_to_json(DATA_DIR / "vault_check.enc", pw)
     assert v_chk.get("ok") is True, "vault_check.enc failed!"
 
     v_kfbg = decrypt_vault_to_json(DATA_DIR / "vault_kfbg.enc", pw)
     assert len(v_kfbg["familiesDetail"]) == 47, f"Expected 47 KFBG fern families in vault, got {len(v_kfbg['familiesDetail'])}"
     assert len(v_kfbg["generaDetail"]) == 96, f"Expected 96 KFBG fern genera in vault, got {len(v_kfbg['generaDetail'])}"
-    assert len(v_kfbg["speciesDetail"]) == 246, f"Expected 246 KFBG fern species in vault, got {len(v_kfbg['speciesDetail'])}"
+    assert len(v_kfbg["speciesDetail"]) >= 235, f"Expected >=235 KFBG fern species in vault, got {len(v_kfbg['speciesDetail'])}"
+    # Verify 0 OCR noise species remain & missing Excel species were added
+    kfbg_ids = set(v_kfbg["speciesDetail"].keys())
+    for bad_id in ("S_KFBG_nephrolepis_exaltata", "S_KFBG_ctenitis_eatoni", "S_KFBG_allantodia_doederleinii"):
+        assert bad_id not in kfbg_ids, f"OCR noise species {bad_id} was NOT cleaned!"
+    kfbg_scis = " ".join(s.get("sciShort", "").lower() for s in v_kfbg["speciesDetail"].values())
+    assert "adiantum capillus-junonis" in kfbg_scis, "Missing Adiantum capillus-junonis in vault_kfbg!"
+    assert "salvinia molesta" in kfbg_scis, "Missing Salvinia molesta in vault_kfbg!"
+    tw_cnt = sum(1 for m in v_kfbg.get("fernMetaById", {}).values() if m.get("zhTW"))
+    assert tw_cnt >= 130, f"Expected >=130 Taiwan fern names matched, got {tw_cnt}"
     assert len(v_kfbg["fernTraits"]["traits"]) >= 30, "Missing fern traits in vault!"
     assert v_kfbg["fernTopKey"] and len(v_kfbg["fernTopKey"]["couplets"]) >= 110, "Missing 58-couplet KFBG fern key in vault!"
-    print(f"PASS: vault_kfbg.enc decrypted & verified! (47 fams, 96 gens, 246 sps, {len(v_kfbg['fernTraits']['traits'])} fern traits)")
+    print(f"PASS: vault_kfbg.enc decrypted & verified! (47 fams, 96 gens, {len(v_kfbg['speciesDetail'])} sps, 0 OCR noise, {tw_cnt} Taiwan names)")
+
+    v_hkt = decrypt_vault_to_json(DATA_DIR / "vault_hktrees.enc", pw)
+    assert len(v_hkt["familyGuides"]) >= 14, f"Expected >=14 HK Trees families, got {len(v_hkt['familyGuides'])}"
+    assert len(v_hkt["genusGuides"]) >= 2, f"Expected >=2 HK Trees genera, got {len(v_hkt['genusGuides'])}"
+    total_hkt_sp = len(v_hkt["speciesOverlay"]) + len(v_hkt["newSpeciesIndex"])
+    assert total_hkt_sp >= 240, f"Expected >=240 HK Trees species, got {total_hkt_sp}"
+    print(f"PASS: vault_hktrees.enc decrypted & verified! ({len(v_hkt['familyGuides'])} fams, {len(v_hkt['genusGuides'])} gens, {len(v_hkt['speciesOverlay'])} matched + {len(v_hkt['newSpeciesIndex'])} new sps)")
+
+    # Verify zero leakage of zhTW / kfbgNo / hktree in public bundles
+    for fp in DATA_DIR.rglob("*.json"):
+        txt = fp.read_text(encoding="utf-8")
+        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編"):
+            assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
+
+    # Verify enriched Taiwan-name Excel output exists
+    xl_out = ROOT / "Reference" / "香港蕨類名錄20260127_ver.KFBG2003_已補台灣名.xlsx"
+    assert xl_out.exists() and xl_out.stat().st_size > 10000, "Missing enriched Taiwan fern Excel!"
+    print(f"PASS: Enriched Excel verified: {xl_out.name} ({xl_out.stat().st_size // 1024} KB)")
 
     bdict = decrypt_vault_to_json(DATA_DIR / "vault_en_dict.enc", pw)
     assert bdict["stats"]["totalTerms"] >= 5000, f"Expected >=5000 dict terms, got {bdict['stats']['totalTerms']}"
