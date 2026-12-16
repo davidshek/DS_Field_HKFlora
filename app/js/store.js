@@ -56,6 +56,10 @@ export const state = {
   latinByKey: null,
   flowerLoreBySci: null,
   flowerLoreByGenus: null,
+  mabberley: null,
+  mabByKey: null,
+  mabAuthorByKey: null,
+  mabAbbrevByKey: null,
   vaultUnlocked: false,
   vaultKfbg: null,
   vaultHkTrees: null,
@@ -1480,6 +1484,199 @@ export function explainLatinName(rank, sciRaw) {
   }
 
   return { parts, lore, loreMatch };
+}
+
+// ---------------- Mabberley's Plant-Book (4th ed.) Lazy Engine (v3.8.0) ----------------
+const _MAB_KIND_PRIO = { f: 0, g: 1, s: 2, c: 3 };
+
+function _normAuthorKey(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+export async function getMabberleyDict() {
+  if (!isVaultUnlocked()) return null;
+  if (!state.mabberley) {
+    const raw = await decryptVaultAsset('./data/vault_mabberley.enc');
+    if (!raw) return null;
+
+    const byKey = new Map();
+    const entries = (raw.entries || []).map((e) => {
+      const k = (e.t || '').toLowerCase();
+      const rec = {
+        ...e,
+        _k: k,
+        _q: `${k} ${(e.fam || '').toLowerCase()} ${(e.eq || []).join(' ').toLowerCase()}`,
+        _d: (e.d || '').toLowerCase(),
+      };
+      const prev = byKey.get(k);
+      if (!prev || (_MAB_KIND_PRIO[e.k] ?? 9) < (_MAB_KIND_PRIO[prev.k] ?? 9)) {
+        byKey.set(k, rec);
+      }
+      return rec;
+    });
+
+    const authorByKey = new Map();
+    const authors = (raw.authors || []).map((a) => {
+      const rec = {
+        ...a,
+        _k: _normAuthorKey(a.a),
+        _q: `${(a.a || '').toLowerCase()} ${(a.v || []).join(' ').toLowerCase()} ${(a.n || '').toLowerCase()}`,
+      };
+      const keys = [a.a, ...(a.v || [])];
+      for (const kk of keys) {
+        const nk = _normAuthorKey(kk);
+        if (!nk) continue;
+        if (!authorByKey.has(nk)) authorByKey.set(nk, rec);
+        const noSp = nk.replace(/\s+/g, '');
+        if (noSp && !authorByKey.has(noSp)) authorByKey.set(noSp, rec);
+        const noDot = nk.replace(/\./g, '');
+        if (noDot && noDot.length >= 3 && !authorByKey.has(noDot)) authorByKey.set(noDot, rec);
+      }
+      return rec;
+    });
+
+    const abbrevByKey = new Map();
+    const abbrevs = (raw.abbrevs || []).map((ab) => {
+      const rec = {
+        ...ab,
+        _k: (ab.a || '').toLowerCase(),
+        _q: `${(ab.a || '').toLowerCase()} ${(ab.d || '').toLowerCase()}`,
+      };
+      if (rec._k && !abbrevByKey.has(rec._k)) abbrevByKey.set(rec._k, rec);
+      return rec;
+    });
+
+    state.mabberley = { ...raw, entries, authors, abbrevs };
+    state.mabByKey = byKey;
+    state.mabAuthorByKey = authorByKey;
+    state.mabAbbrevByKey = abbrevByKey;
+  }
+  return state.mabberley;
+}
+
+/** O(1) lookup for a Latin family, genus, synonym, or common name in Mabberley's Plant-Book (4th ed.). */
+export function lookupMabberleyEntry(rawTerm, apgFallback = '') {
+  if (!state.mabByKey || !rawTerm) return null;
+  const k = String(rawTerm).trim().toLowerCase().replace(/^[×x]\s+/, '');
+  if (!k) return null;
+  if (state.mabByKey.has(k)) return { entry: state.mabByKey.get(k), viaApg: '' };
+
+  // Classic alternative family names (Mabberley uses Leguminosae, Compositae, Gramineae, Palmae, Umbelliferae, Labiatae, Cruciferae, Guttiferae!)
+  const altFam = {
+    fabaceae: 'leguminosae',
+    asteraceae: 'compositae',
+    poaceae: 'gramineae',
+    arecaceae: 'palmae',
+    apiaceae: 'umbelliferae',
+    lamiaceae: 'labiatae',
+    brassicaceae: 'cruciferae',
+    clusiaceae: 'guttiferae',
+  };
+  if (altFam[k] && state.mabByKey.has(altFam[k])) {
+    return { entry: state.mabByKey.get(altFam[k]), viaApg: '' };
+  }
+  if (apgFallback) {
+    const ak = String(apgFallback).trim().toLowerCase();
+    if (state.mabByKey.has(ak)) return { entry: state.mabByKey.get(ak), viaApg: apgFallback };
+    if (altFam[ak] && state.mabByKey.has(altFam[ak])) {
+      return { entry: state.mabByKey.get(altFam[ak]), viaApg: apgFallback };
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract & resolve verified botanical author abbreviations from a full scientific name
+ * (e.g. "Acacia confusa Merr." -> Merr.; "Rhodomyrtus tomentosa (Aiton) Hassk." -> Aiton, Hassk.;
+ * "Ficus microcarpa L. f." -> L.f.). Strictly evidence-only against Mabberley Authors' Names!
+ */
+export function lookupMabberleyAuthors(rank, fullSci) {
+  if (!state.mabAuthorByKey || !fullSci) return [];
+  const raw = String(fullSci).trim();
+  if (!raw) return [];
+
+  // Strip leading taxon name (Family / Genus / Species binomial / infraspecific rank + epithet)
+  let authStr = raw.replace(/^[×x]\s+/i, '');
+  if (rank === 'family' || rank === 'genus') {
+    const sp = authStr.indexOf(' ');
+    if (sp < 0) return [];
+    authStr = authStr.slice(sp + 1).trim();
+  } else {
+    // Remove Genus [×] epithet, plus any `subsp./var./f. <infra>`
+    const toks = authStr.split(/\s+/);
+    let idx = 1;
+    if (toks[idx] === '×' || toks[idx] === 'x') idx++;
+    if (toks[idx] && /^[a-z][a-z-]+$/.test(toks[idx])) idx++;
+    const kept = [];
+    for (let i = idx; i < toks.length; i++) {
+      const low = toks[i].toLowerCase();
+      if (low === 'var.' || low === 'subsp.' || low === 'ssp.' || low === 'f.' || low === 'cv.') {
+        // Distinguish infraspecific rank `f. <lowercase>` from filius `L. f.` / `Hook. f.`!
+        if (low === 'f.' && (!toks[i + 1] || !/^[a-z][a-z-]+$/.test(toks[i + 1]))) {
+          kept.push(toks[i]);
+        } else {
+          i++; // skip infraspecific epithet
+        }
+        continue;
+      }
+      kept.push(toks[i]);
+    }
+    authStr = kept.join(' ').trim();
+  }
+  if (!authStr) return [];
+
+  // Split into individual author candidates across `( ) & , ex in et ;`
+  const chunks = authStr
+    .replace(/[()\[\];]/g, ' | ')
+    .replace(/\s+(?:&|and|ex|in|et|emend\.?|sensu|auct\.?|non)\s+/gi, ' | ')
+    .replace(/\s*&\s*/g, ' | ')
+    .replace(/,\s+/g, ' | ')
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const map = state.mabAuthorByKey;
+  const results = [];
+  const seenKey = new Set();
+
+  const tryHit = (candRaw) => {
+    const c = candRaw.replace(/^[,.;:\s]+|[,;:\s]+$/g, '').trim();
+    if (!c || c.length < 2) return null;
+    const low = _normAuthorKey(c);
+    // Try exact, compact (`L. f.` -> `l.f.`), and reversed initials (`G. Don` -> `don, g.`)
+    const probes = [low, low.replace(/\s+/g, '')];
+    // Handle `R. Br.` -> `br., r.` or `J. E. Smith` -> `smith, j.e.` / `smith, j.`
+    const mInit = c.match(/^((?:[A-Z]\.\s*)+)([A-Z][a-zÀ-ÿ'\-]+\.?)$/);
+    if (mInit) {
+      const inits = mInit[1].replace(/\s+/g, '').toLowerCase();
+      const sur = mInit[2].toLowerCase();
+      probes.push(`${sur}, ${inits}`, `${sur},${inits}`, `${sur}, ${inits[0]}.`, sur);
+    }
+    for (const p of probes) {
+      if (map.has(p)) return map.get(p);
+    }
+    return null;
+  };
+
+  for (const ch of chunks) {
+    let hit = tryHit(ch);
+    if (!hit && ch.includes(' ')) {
+      // Fallback: check surname token if full `Initials Surname` wasn't listed separately
+      const words = ch.split(/\s+/);
+      const last = words[words.length - 1];
+      if (last && last.length >= 3 && /^[A-Z]/.test(last)) {
+        hit = tryHit(last);
+      }
+    }
+    if (hit && !seenKey.has(hit.a)) {
+      seenKey.add(hit.a);
+      results.push({ token: ch, author: hit });
+    }
+  }
+  return results;
 }
 
 export async function getSpeciesDetail(id) {

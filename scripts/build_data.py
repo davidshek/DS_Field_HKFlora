@@ -52,6 +52,7 @@ from fern_excel_enricher import (  # noqa: E402
 )
 from hk_trees_ocr_parser import norm_latin_key as norm_hktree_sci, parse_hk_trees  # noqa: E402
 from cn_flora_ocr_parser import parse_all_cn_flora  # noqa: E402
+from mabberley_parser import parse_mabberley_book  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3099,6 +3100,15 @@ def main() -> None:
         f"(Keys: {cn_raw['stats']['floraKeys']} families)"
     )
 
+    # Parse Mabberley's Plant-Book (4th ed.) into dedicated encrypted vault_mabberley.enc
+    mabberley_data = parse_mabberley_book(REF_DIR)
+    mab_st = mabberley_data["stats"]
+    print(
+        f"      Mabberley's Plant-Book (4th ed.): {mab_st['totalEntries']:,} entries "
+        f"({mab_st['families']} fams, {mab_st['genera']:,} gens, {mab_st['synonyms']:,} syns, {mab_st['common']:,} common) + "
+        f"{mab_st['authors']:,} authors + {mab_st['abbrevs']} abbrevs in {mab_st['parseSeconds']}s"
+    )
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
         "version": "1.1",
@@ -3128,6 +3138,13 @@ def main() -> None:
             "cnFloraNewFams": len(cn_new_fams_idx),
             "cnFloraNewGens": len(cn_new_gens_idx),
             "cnFloraKeys": cn_raw["stats"]["floraKeys"],
+            "mabEntries": mab_st["totalEntries"],
+            "mabFamilies": mab_st["families"],
+            "mabGenera": mab_st["genera"],
+            "mabSynonyms": mab_st["synonyms"],
+            "mabCommon": mab_st["common"],
+            "mabAuthors": mab_st["authors"],
+            "mabAbbrevs": mab_st["abbrevs"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3329,7 +3346,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.7.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.8.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3346,6 +3363,9 @@ def main() -> None:
     sizes["vault_cn_flora.enc"] = encrypt_json_to_vault(
         vault_cn_flora_payload, OUT_DIR / "vault_cn_flora.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_mabberley.enc"] = encrypt_json_to_vault(
+        mabberley_data, OUT_DIR / "vault_mabberley.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3358,7 +3378,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.7.0",
+        "appVersion": "3.8.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3392,6 +3412,7 @@ def main() -> None:
             "data/vault_latin_dict.enc",
             "data/vault_hktrees.enc",
             "data/vault_cn_flora.enc",
+            "data/vault_mabberley.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

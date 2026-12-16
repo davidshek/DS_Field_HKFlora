@@ -198,11 +198,33 @@ def main() -> None:
     assert total_hkt_sp >= 240, f"Expected >=240 HK Trees species, got {total_hkt_sp}"
     print(f"PASS: vault_hktrees.enc decrypted & verified! ({len(v_hkt['familyGuides'])} fams, {len(v_hkt['genusGuides'])} gens, {len(v_hkt['speciesOverlay'])} matched + {len(v_hkt['newSpeciesIndex'])} new sps)")
 
-    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora in public bundles
+    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora / mabberley in public bundles
     for fp in DATA_DIR.rglob("*.json"):
         txt = fp.read_text(encoding="utf-8")
-        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編", '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"'):
+        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編", '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"', "Mabberley's Plant-Book"):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
+
+    # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)
+    v_mab = decrypt_vault_to_json(DATA_DIR / "vault_mabberley.enc", pw)
+    m_st = v_mab.get("stats", {})
+    assert m_st.get("totalEntries", 0) >= 20000, f"Low Mabberley entry count: {m_st}"
+    assert m_st.get("authors", 0) >= 3000, f"Low Mabberley author count: {m_st}"
+    assert m_st.get("abbrevs", 0) >= 500, f"Low Mabberley abbrev count: {m_st}"
+    mab_bad = sum(1 for e in v_mab["entries"] if "\ufffd" in e["d"] or any(0xE000 <= ord(c) <= 0xF8FF for c in e["d"]))
+    assert mab_bad == 0, f"Found {mab_bad} garbled Mabberley entries!"
+    mab_map = {}
+    for e in v_mab["entries"]:
+        mab_map.setdefault(e["t"].lower(), e)
+    for req_t in ("sapindaceae", "fagaceae", "rosaceae", "ficus", "acacia", "fadyenia", "adoxa"):
+        assert req_t in mab_map, f"Missing expected Mabberley entry: {req_t}"
+    assert "Tectaria" in (mab_map["fadyenia"].get("eq") or []), "Missing Fadyenia = Tectaria synonym link!"
+    auth_keys = {a["a"].lower() for a in v_mab["authors"]}
+    for req_au in ("l.", "l.f.", "merr.", "benth.", "hook.f.", "hance", "aiton", "hassk."):
+        assert req_au in auth_keys, f"Missing expected Mabberley author: {req_au}"
+    print(
+        f"PASS: vault_mabberley.enc decrypted & verified! "
+        f"({m_st['totalEntries']:,} entries, {m_st['authors']:,} authors, {m_st['abbrevs']} abbrevs, 0 garbled)"
+    )
 
     # Verify v3.7.0 Chinese Vascular Plant 3-Book Vault (vault_cn_flora.enc)
     v_cn = decrypt_vault_to_json(DATA_DIR / "vault_cn_flora.enc", pw)

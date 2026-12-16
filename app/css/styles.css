@@ -2142,7 +2142,7 @@ mark.hl {
   .glossary-main-tabs {
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .glossary-main-tabs button {
     font-size: 0.76rem;
@@ -2228,4 +2228,34 @@ mark.hl {
   word-break: break-word;
   max-height: 520px;
   overflow-y: auto;
+}
+
+/* ---------------- v3.8.0: Mabberley's Plant-Book (4th ed.) Card & Author Authorities ---------------- */
+.mab-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #3D5A80;
+}
+.mab-entry-card {
+  border-left: 3px solid #3D5A80;
+}
+.mab-author-card {
+  border-left: 3px solid var(--primary);
+}
+.mab-author-box {
+  margin-top: 10px;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(61, 90, 128, 0.07);
+  border: 1px solid rgba(61, 90, 128, 0.25);
+  border-left: 4px solid #3D5A80;
+}
+[data-theme="dark"] .mab-author-box {
+  background: rgba(96, 140, 190, 0.12);
+  border-color: rgba(96, 140, 190, 0.35);
+}
+.mab-abbrev-details {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
 }

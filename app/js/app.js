@@ -133,12 +133,13 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.7.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.8.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
         • 🌳 香港觀賞樹木彙編 (第 1–3 冊清晰頁)：${vs.hkTreesFamilies || 0} 科簡介 · ${vs.hkTreesGenera || 0} 屬簡介 · ${vs.hkTreesSpecies || 0} 種觀賞樹木詳情（含 ${vs.hkTreesNewSpecies || 0} 種新增栽培樹種）<br/>
         • 📚 中國維管植物科屬三書（生命之樹・詞典・科屬誌）：涵蓋香港 ${vs.cnFloraHkFams || 0} 科 / ${vs.cnFloraHkGens || 0} 屬 ＋ 全國增補 ${vs.cnFloraNewFams || 0} 科 / ${vs.cnFloraNewGens || 0} 屬 · ${vs.cnFloraKeys || 0} 科分屬檢索表<br/>
+        • 📘 Mabberley's Plant-Book (4th ed.)：${(vs.mabEntries || 0).toLocaleString()} 條世界科屬／異名／俗名 ＋ ${(vs.mabAuthors || 0).toLocaleString()} 位命名人縮寫 ＋ ${vs.mabAbbrevs || 0} 條縮寫<br/>
         • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
         • 🏛️ 拉丁學名詞源：${(vs.latinTerms || 0).toLocaleString()} 詞 ＋ ${(vs.latinLore || 0).toLocaleString()} 條花語典故（4 本權威參考書）<br/>
         ` : ''}

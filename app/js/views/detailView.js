@@ -20,6 +20,7 @@ import {
   getGenusDetail,
   getHkTreeGuide,
   getLatinDict,
+  getMabberleyDict,
   getSightingsForTaxon,
   getSpeciesDetail,
   getTaxonNote,
@@ -30,6 +31,8 @@ import {
   isSectionCollapsed,
   isSeen,
   isVaultUnlocked,
+  lookupMabberleyAuthors,
+  lookupMabberleyEntry,
   PHOTO_SHOTS,
   saveLocal,
   saveTaxonNote,
@@ -239,8 +242,10 @@ export async function renderDetailView(root, rank, id, params) {
   const cnFloraInfo = (vaultOpen && (rank === 'family' || rank === 'genus')) ? getCnFloraInfo(rank, id) : null;
   const cnFloraHtml = cnFloraInfo ? renderCnFloraCard(rank, cnFloraInfo, regKey) : '';
   const cnKeyHtml = (rank === 'family' && cnFloraInfo?.flora?.k) ? renderCnGenusKeyCard(cnFloraInfo.flora, cnFloraInfo.apgAlias, regKey) : '';
+  const mabCardHtml = (vaultOpen && (rank === 'family' || rank === 'genus')) ? renderMabberleyCard(rank, detail, regKey) : '';
   const etymSci = (detail.sciShort || detail.sci || '').trim();
-  const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, regKey) : '';
+  const etymFullSci = (detail.sci || detail.sciShort || '').trim();
+  const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, etymFullSci, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
   const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
   const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
@@ -320,6 +325,7 @@ export async function renderDetailView(root, rank, id, params) {
     ${guideHtml}
     ${hkTreeHtml}
     ${cnFloraHtml}
+    ${mabCardHtml}
     ${etymHtml}
     ${photoHtml}
 
@@ -595,29 +601,73 @@ export async function renderDetailView(root, rank, id, params) {
     });
   });
 
-  // Hydrate Latin Etymology & Flower Lore section (sync if cached, async lazy-load on first visit)
+  // Hydrate Latin Etymology & Flower Lore + Mabberley Author Authorities (sync if cached, async lazy-load on first visit)
   const bindEtymClicks = (container) => {
     container?.querySelectorAll('[data-latin-lookup]').forEach((el) => {
       el.addEventListener('click', () => {
         openDictModal(el.dataset.latinLookup, { mode: 'latin' });
       });
     });
+    container?.querySelectorAll('[data-mab-lookup]').forEach((el) => {
+      el.addEventListener('click', () => {
+        openDictModal(el.dataset.mabLookup, { mode: 'mabberley' });
+      });
+    });
   };
   const etymContainer = root.querySelector('#etymology-body');
   if (etymContainer) {
-    if (state.latinDict) {
+    if (state.latinDict && state.mabberley) {
       bindEtymClicks(etymContainer);
     } else {
-      getLatinDict()
+      Promise.all([getLatinDict().catch(() => null), getMabberleyDict().catch(() => null)])
         .then(() => {
-          // Guard against user having navigated to another page while loading
           if (!etymContainer.isConnected) return;
-          etymContainer.innerHTML = renderLatinEtymologyInner(rank, etymSci);
+          etymContainer.innerHTML = renderLatinEtymologyInner(rank, etymSci, etymFullSci);
           bindEtymClicks(etymContainer);
         })
         .catch(() => {
           if (!etymContainer.isConnected) return;
           etymContainer.innerHTML = `<div style="font-size:0.84rem; color:var(--ink-3);">暫時未能載入拉丁學名詞源庫，請檢查網絡或到「野外紀錄 → 備份與離線包」更新離線資料。</div>`;
+        });
+    }
+  }
+
+  // Hydrate Mabberley's Plant-Book (4th ed.) Family/Genus Authority Card
+  const mabContainer = root.querySelector('#mab-card-body');
+  const bindMabCardClicks = (container) => {
+    container?.querySelectorAll('[data-mab-lookup]').forEach((el) => {
+      el.addEventListener('click', () => {
+        openDictModal(el.dataset.mabLookup, { mode: 'mabberley' });
+      });
+    });
+    if (vaultOpen && container) {
+      container.querySelectorAll('.mab-text-en').forEach((el) => {
+        el.addEventListener('dblclick', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) openDictModal(w, { mode: 'en' });
+        });
+      });
+    }
+  };
+  if (mabContainer) {
+    if (state.mabberley) {
+      bindMabCardClicks(mabContainer);
+    } else {
+      getMabberleyDict()
+        .then(() => {
+          if (!mabContainer.isConnected) return;
+          const inner = renderMabberleyCardInner(rank, detail);
+          if (!inner) {
+            mabContainer.closest('.mab-card')?.remove();
+            return;
+          }
+          mabContainer.innerHTML = inner;
+          bindMabCardClicks(mabContainer);
+        })
+        .catch(() => {
+          if (!mabContainer.isConnected) return;
+          mabContainer.innerHTML = `<div style="font-size:0.84rem; color:var(--ink-3);">暫未能載入 Mabberley 科屬大詞典，請確認已更新離線資料包。</div>`;
         });
     }
   }
@@ -1254,21 +1304,21 @@ function renderChildrenList(rank, detail, regKey) {
   return '';
 }
 
-// ---------------- Botanical Latin Etymology & Flower Lore Card (v3.4.0) ----------------
-function renderLatinEtymologyCard(rank, sci, regKey) {
+// ---------------- Botanical Latin Etymology & Flower Lore Card (v3.4.0 + v3.8.0 Mabberley Authors) ----------------
+function renderLatinEtymologyCard(rank, sci, fullSci, regKey) {
   if (!sci) return '';
   const cKey = regKey('etymology');
   const collapsed = isSectionCollapsed(cKey);
-  const inner = state.latinDict
-    ? renderLatinEtymologyInner(rank, sci)
-    : `<div style="font-size:0.84rem; color:var(--ink-3); padding:6px 0;">⏳ 正在載入 4 本權威參考書拉丁詞源與花語典故…</div>`;
+  const inner = (state.latinDict && state.mabberley)
+    ? renderLatinEtymologyInner(rank, sci, fullSci)
+    : `<div style="font-size:0.84rem; color:var(--ink-3); padding:6px 0;">⏳ 正在載入拉丁學名詞源、命名人縮寫與花語典故…</div>`;
 
   return `
     <section class="card etymology-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}" style="margin-bottom:14px;">
       <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
         style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🏛️ 拉丁學名詞源與花語典故（Latin Etymology）</h3>
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🏛️ 拉丁學名詞源、命名人與花語典故（Latin Etymology）</h3>
           <span class="sci-name" style="font-size:0.86rem; color:var(--ink-2);">${esc(sci)}</span>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
@@ -1283,10 +1333,11 @@ function renderLatinEtymologyCard(rank, sci, regKey) {
   `;
 }
 
-function renderLatinEtymologyInner(rank, sci) {
+function renderLatinEtymologyInner(rank, sci, fullSci = '') {
   const { parts, lore, loreMatch } = explainLatinName(rank, sci);
-  if (!parts.length && !lore) {
-    return `<div style="font-size:0.84rem; color:var(--ink-3);">4 本拉丁詞源參考書暫無此學名的直接收錄。</div>`;
+  const authorHits = state.mabberley ? lookupMabberleyAuthors(rank, fullSci || sci) : [];
+  if (!parts.length && !lore && !authorHits.length) {
+    return `<div style="font-size:0.84rem; color:var(--ink-3);">拉丁詞源與命名人參考書暫無此學名的直接收錄。</div>`;
   }
 
   const partsHtml = parts.map((p) => {
@@ -1352,12 +1403,134 @@ function renderLatinEtymologyInner(rank, sci) {
       ${lore.f ? `<div class="etym-def-text"><strong>民俗與典故：</strong>${esc(lore.f)}</div>` : ''}
     </div>` : '';
 
+  const authorsHtml = authorHits.length ? `
+    <div class="mab-author-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+        <strong style="color:var(--primary); font-size:0.88rem;">👤 學名命名人縮寫解析（Botanical Authorities）</strong>
+        <span class="badge badge-direct" title="Mabberley's Plant-Book (4th ed., Authors' Names)">Mabberley 4th ed.</span>
+      </div>
+      <div style="display:grid; gap:5px;">
+        ${authorHits.map(({ token, author }) => `
+          <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px; font-size:0.84rem;">
+            <button type="button" class="etym-token-btn" data-mab-lookup="${esc(author.a)}" title="於 Mabberley 詞典查閱命名人 ${esc(author.a)}">${esc(token)}${author.a.toLowerCase() !== token.toLowerCase() ? ` (${esc(author.a)})` : ''}</button>
+            <span style="color:var(--ink);">${esc(author.n)}</span>
+          </div>`).join('')}
+      </div>
+    </div>` : '';
+
   return `
     <div class="etym-parts-grid">${partsHtml}</div>
+    ${authorsHtml}
     ${loreHtml}
     <div style="margin-top:8px; font-size:0.75rem; color:var(--ink-3);">
-      出處：<em>The Names of Plants</em> · <em>Plant Names Simplified</em> · <em>A Portable Latin for Gardeners</em> · <em>The Complete Language of Flowers</em>（點擊任一拉丁詞組可即時展開詞典深查）
+      出處：<em>The Names of Plants</em> · <em>Plant Names Simplified</em> · <em>A Portable Latin for Gardeners</em> · <em>The Complete Language of Flowers</em> · <em>Mabberley's Plant-Book (4th ed.)</em>（點擊任一拉丁詞組或命名人可即時深查）
     </div>
+  `;
+}
+
+// ---------------- v3.8.0 Collapsible Mabberley's Plant-Book (4th ed.) Family/Genus Card ----------------
+function _detectMabAbbrevsInText(text) {
+  if (!text || !state.mabAbbrevByKey) return [];
+  const found = [];
+  const seen = new Set();
+  const toks = text.match(/\b[A-Za-z]{2,10}\.?/g) || [];
+  for (const tk of toks) {
+    const low = tk.toLowerCase();
+    if (seen.has(low) || low.length < 2) continue;
+    const hit = state.mabAbbrevByKey.get(low);
+    // Only show genuinely abbreviated tokens (with a dot, or classic uppercase/short botanical symbols)
+    if (hit && (tk.includes('.') || (tk.length <= 4 && hit.d.length > tk.length + 2))) {
+      seen.add(low);
+      found.push(hit);
+      if (found.length >= 16) break;
+    }
+  }
+  return found;
+}
+
+function renderMabberleyCardInner(rank, detail) {
+  const sciHead = (detail.sciShort || detail.sci || '').trim().split(/\s+/)[0];
+  const apgFallback = rank === 'family' ? (detail.apgTargets?.[0]?.apgSci || '') : '';
+  const hit = lookupMabberleyEntry(sciHead, apgFallback);
+  if (!hit || !hit.entry) return '';
+
+  const e = hit.entry;
+  const abbrevs = _detectMabAbbrevsInText(e.d);
+  return `
+    <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+      <strong class="sci-name" style="font-size:0.96rem; color:var(--primary);">${esc(e.t)}</strong>
+      ${e.fam ? `<button type="button" class="badge badge-sz" data-mab-lookup="${esc(e.fam)}" style="cursor:pointer;" title="按此查閱所屬科">${esc(e.fam)}</button>` : ''}
+      ${e.p ? `<span class="badge badge-hk">p.${esc(e.p)}</span>` : ''}
+      ${hit.viaApg ? `<span class="badge badge-protected">APG 對應：${esc(hit.viaApg)}</span>` : ''}
+    </div>
+    <div class="mab-text-en" style="font-size:0.9rem; line-height:1.68; color:var(--ink);">
+      ${esc(e.d)}
+    </div>
+    ${e.eq?.length ? `
+      <div style="margin-top:8px; display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+        <span style="font-size:0.8rem; font-weight:700; color:var(--primary);">＝ 異名／歸併目標：</span>
+        ${e.eq.map((x) => `<button type="button" class="example-chip" data-mab-lookup="${esc(x)}">${esc(x)} →</button>`).join('')}
+      </div>` : ''}
+    ${abbrevs.length ? `
+      <details class="mab-abbrev-details" style="margin-top:10px;">
+        <summary style="cursor:pointer; font-size:0.79rem; font-weight:700; color:var(--ink-2);">🔤 本條目常用英文縮寫速查（${abbrevs.length} 項 · 點擊展開）</summary>
+        <div class="pill-bar" style="gap:5px; margin-top:7px;">
+          ${abbrevs.map((ab) => `<span class="badge badge-sz" style="font-weight:500;"><strong>${esc(ab.a)}</strong> = ${esc(ab.d)}</span>`).join('')}
+        </div>
+      </details>` : ''}
+    <div style="margin-top:9px; font-size:0.75rem; color:var(--ink-3);">
+      出處：<em>Mabberley's Plant-Book: A Portable Dictionary of Plants, their Classification and Uses</em>（4th ed., David J. Mabberley, Cambridge Univ. Press, 2017 · 雙擊英文詞可查植物詞典）
+    </div>
+  `;
+}
+
+function renderMabberleyCard(rank, detail, regKey) {
+  const sciHead = (detail.sciShort || detail.sci || '').trim().split(/\s+/)[0];
+  if (!sciHead) return '';
+  if (state.mabberley) {
+    const inner = renderMabberleyCardInner(rank, detail);
+    if (!inner) return '';
+    const cKey = regKey('sec_mabberley');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card mab-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">📘 Mabberley's Plant-Book（4th ed. 權威科屬詞典）</h3>
+            <span class="badge badge-both">世界權威英文原著</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <a href="#/glossary?tab=mabberley&q=${encodeURIComponent(sciHead)}" class="btn btn-sm btn-soft" data-no-toggle>📘 查全書</a>
+            ${renderCollapseChevron(collapsed)}
+          </div>
+        </div>
+        <div class="collapsible-body" id="mab-card-body" style="margin-top:10px;">
+          ${inner}
+        </div>
+      </section>
+    `;
+  }
+
+  const cKey = regKey('sec_mabberley');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card mab-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">📘 Mabberley's Plant-Book（4th ed. 權威科屬詞典）</h3>
+          <span class="badge badge-both">世界權威英文原著</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <a href="#/glossary?tab=mabberley&q=${encodeURIComponent(sciHead)}" class="btn btn-sm btn-soft" data-no-toggle>📘 查全書</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" id="mab-card-body" style="margin-top:10px;">
+        <div style="font-size:0.84rem; color:var(--ink-3); padding:4px 0;">⏳ 正在載入 Mabberley's Plant-Book 權威條目…</div>
+      </div>
+    </section>
   `;
 }
 

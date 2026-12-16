@@ -12,12 +12,14 @@ import {
   esc,
   getBotanicalDict,
   getLatinDict,
+  getMabberleyDict,
   lookupDictEntry,
   lookupLatinEntry,
+  lookupMabberleyEntry,
   state,
 } from './store.js';
 import { normalizeSearch } from './s2t.js';
-import { navigate } from './router.js';
+import { navigate, taxonUrl } from './router.js';
 
 export const DICT_SOURCE_META = {
   Kew: { label: 'Kew Glossary', badge: 'badge-both', full: 'The Kew Plant Glossary (RBG Kew)' },
@@ -250,7 +252,172 @@ export function searchLatinEntries(dict, rawQuery, limit = 30, sourceFilter = 'a
   };
 }
 
-// ---------------- Global Quick-Lookup Modal (Switchable EN Glossary <-> Latin Etymology) ----------------
+export const MAB_KIND_META = {
+  f: { label: '拉丁科 Family', badge: 'badge-both' },
+  g: { label: '拉丁屬 Genus', badge: 'badge-hk' },
+  s: { label: '異名 Synonym =', badge: 'badge-protected' },
+  c: { label: '俗名／商業名', badge: 'badge-sz' },
+};
+
+/** Resolve a Mabberley headword to an internal Family/Genus link in this App if available! */
+export function findLocalTaxonForMabberley(entry) {
+  if (!entry || !entry.t) return null;
+  const k = entry.t.toLowerCase().replace(/[^a-z]/g, '');
+  if (!k) return null;
+  if (entry.k === 'f') {
+    const f = state.famById.get(`F_${k}`);
+    if (f) return { rank: 'family', id: f.id, item: f };
+  } else if (entry.k === 'g') {
+    const g = state.genById.get(`G_${k}`);
+    if (g) return { rank: 'genus', id: g.id, item: g };
+  }
+  return null;
+}
+
+export function renderMabberleyEntryCard(entry, { compact = false, showLocalLink = true } = {}) {
+  const meta = MAB_KIND_META[entry.k] || { label: '條目', badge: 'badge-sz' };
+  const local = showLocalLink ? findLocalTaxonForMabberley(entry) : null;
+  return `
+    <article class="dict-entry-card mab-entry-card ${compact ? 'compact' : ''}">
+      <div class="dict-entry-head">
+        <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px;">
+          <h3 class="dict-headword ${entry.k !== 'c' ? 'sci-name' : ''}">${esc(entry.t)}</h3>
+          ${entry.fam ? `<button type="button" class="badge badge-sz" data-dict-jump="${esc(entry.fam)}" title="按此查閱所屬科 ${esc(entry.fam)}" style="cursor:pointer;">${esc(entry.fam)}</button>` : ''}
+          ${entry.p ? `<span class="etym-variants">p.${esc(entry.p)}</span>` : ''}
+        </div>
+        <div class="pill-bar" style="gap:4px;">
+          <span class="badge ${meta.badge}">${meta.label}</span>
+          ${local ? `<a href="${taxonUrl(local.rank, local.id)}" class="btn btn-sm btn-soft" data-mab-local style="min-height:22px; padding:1px 7px; font-size:0.72rem;">本 App 詳情 →</a>` : ''}
+        </div>
+      </div>
+
+      <div class="dict-defs-list">
+        <div class="dict-def-item" style="line-height:1.6;">${esc(entry.d)}</div>
+      </div>
+
+      ${entry.eq?.length ? `
+        <div class="dict-xrefs">
+          <div class="dict-xref-row">
+            <span class="dict-xref-lbl">＝ 現歸入／同義：</span>
+            ${entry.eq.map((x) => `<button type="button" class="example-chip" data-dict-jump="${esc(x)}">${esc(x)} →</button>`).join('')}
+          </div>
+        </div>` : ''}
+    </article>
+  `;
+}
+
+export function renderMabberleyAuthorCard(a, { compact = false } = {}) {
+  return `
+    <article class="dict-entry-card mab-author-card ${compact ? 'compact' : ''}">
+      <div class="dict-entry-head">
+        <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px;">
+          <h3 class="dict-headword">${esc(a.a)}</h3>
+          ${a.v?.length ? `<span class="etym-variants">變體：${esc(a.v.join(', '))}</span>` : ''}
+        </div>
+        <span class="badge badge-direct">👤 植物命名人 Author</span>
+      </div>
+      <div class="dict-def-item" style="margin-top:4px;">${esc(a.n)}</div>
+    </article>
+  `;
+}
+
+export function renderMabberleyAbbrevCard(ab, { compact = false } = {}) {
+  return `
+    <article class="dict-entry-card ${compact ? 'compact' : ''}">
+      <div class="dict-entry-head">
+        <h3 class="dict-headword" style="font-family:ui-monospace,Consolas,monospace;">${esc(ab.a)}</h3>
+        <span class="badge badge-sz">🔤 書中縮寫</span>
+      </div>
+      <div class="dict-def-item" style="margin-top:4px;">${esc(ab.d)}</div>
+    </article>
+  `;
+}
+
+export function searchMabberleyEntries(mab, rawQuery, limit = 40, kindFilter = 'all', letterFilter = '') {
+  const qRaw = (rawQuery || '').trim();
+  const qLow = qRaw.toLowerCase();
+  const lf = (letterFilter || '').toLowerCase();
+
+  if (kindFilter === 'authors') {
+    let pool = mab?.authors || [];
+    if (lf) pool = pool.filter((a) => a._k.startsWith(lf));
+    if (!qLow) return { exact: null, items: pool.slice(0, limit), authorHits: [], total: pool.length, mode: 'authors' };
+    const pref = [];
+    const sub = [];
+    for (const a of pool) {
+      if (a._k === qLow || a._k.startsWith(qLow)) pref.push(a);
+      else if (a._q.includes(qLow)) sub.push(a);
+    }
+    const all = [...pref, ...sub];
+    return { exact: null, items: all.slice(0, limit), authorHits: [], total: all.length, mode: 'authors' };
+  }
+
+  if (kindFilter === 'abbrevs') {
+    let pool = mab?.abbrevs || [];
+    if (lf) pool = pool.filter((a) => a._k.startsWith(lf));
+    if (!qLow) return { exact: null, items: pool.slice(0, limit), authorHits: [], total: pool.length, mode: 'abbrevs' };
+    const pref = [];
+    const sub = [];
+    for (const a of pool) {
+      if (a._k === qLow || a._k.startsWith(qLow)) pref.push(a);
+      else if (a._q.includes(qLow)) sub.push(a);
+    }
+    const all = [...pref, ...sub];
+    return { exact: null, items: all.slice(0, limit), authorHits: [], total: all.length, mode: 'abbrevs' };
+  }
+
+  let pool = mab?.entries || [];
+  if (kindFilter && kindFilter !== 'all') {
+    pool = pool.filter((e) => e.k === kindFilter);
+  }
+  if (lf) {
+    pool = pool.filter((e) => e._k.replace(/^[×x]\s*/, '').startsWith(lf));
+  }
+
+  if (!qLow) {
+    return { exact: null, items: pool.slice(0, limit), authorHits: [], total: pool.length, mode: 'entries' };
+  }
+
+  const exactHit = lookupMabberleyEntry(qRaw)?.entry || null;
+  const exactOk = exactHit && (!kindFilter || kindFilter === 'all' || exactHit.k === kindFilter) && (!lf || exactHit._k.replace(/^[×x]\s*/, '').startsWith(lf)) ? exactHit : null;
+
+  const pref = [];
+  const sub = [];
+  const bodyHits = [];
+  for (const e of pool) {
+    if (exactOk && e === exactOk) continue;
+    if (e._k.startsWith(qLow)) {
+      pref.push(e);
+    } else if (e._q.includes(qLow)) {
+      sub.push(e);
+    } else if (qLow.length >= 3 && bodyHits.length < 150 && e._d.includes(qLow)) {
+      bodyHits.push(e);
+    }
+  }
+
+  // When searching 'all', also surface exact/prefix Author abbreviation matches (e.g. user types "Merr." or "Hance")
+  const authorHits = [];
+  if (kindFilter === 'all' && qLow.length >= 2) {
+    for (const a of mab?.authors || []) {
+      if (a._k === qLow || a._k === qLow.replace(/\s+/g, '') || (qLow.length >= 3 && a._k.startsWith(qLow))) {
+        authorHits.push(a);
+        if (authorHits.length >= 4) break;
+      }
+    }
+  }
+
+  const combined = [...pref, ...sub, ...bodyHits];
+  const total = combined.length + (exactOk ? 1 : 0);
+  return {
+    exact: exactOk,
+    items: combined.slice(0, exactOk ? Math.max(0, limit - 1) : limit),
+    authorHits,
+    total,
+    mode: 'entries',
+  };
+}
+
+// ---------------- Global Quick-Lookup Modal (Switchable EN Glossary <-> Latin Etymology <-> Mabberley) ----------------
 function ensureDictDialog() {
   let dlg = document.getElementById('dict-dialog');
   if (!dlg) {
@@ -279,10 +446,11 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
   const { dlg, titleEl, body } = ensureDictDialog();
   if (!dlg || !body) return;
 
-  let curMode = mode === 'latin' ? 'latin' : 'en';
+  let curMode = mode === 'latin' ? 'latin' : mode === 'mabberley' ? 'mabberley' : 'en';
   let query = (initialQuery || '').trim();
   let enDict = state.botanicalDict || null;
   let latinDict = state.latinDict || null;
+  let mabDict = state.mabberley || null;
 
   if (!dlg.open) dlg.showModal();
 
@@ -293,6 +461,9 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
     } else if (curMode === 'latin' && !latinDict) {
       body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入離線拉丁學名詞源庫（19,800+ 詞條）…</p></div>`;
       latinDict = await getLatinDict();
+    } else if (curMode === 'mabberley' && !mabDict) {
+      body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入《Mabberley's Plant-Book (4th ed.)》世界科屬大詞典（25,700+ 條）…</p></div>`;
+      mabDict = await getMabberleyDict();
     }
   };
 
@@ -300,7 +471,9 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
     if (titleEl) {
       titleEl.textContent = curMode === 'latin'
         ? '🏛️ 拉丁學名詞源與花語典故（4 本權威參考書）'
-        : '📖 英文植物專用詞典（Kew × CSIRO × Botany Illustrated）';
+        : curMode === 'mabberley'
+          ? "📘 Mabberley's Plant-Book（4th ed.）世界維管植物科屬與命名人詞典"
+          : '📖 英文植物專用詞典（Kew × CSIRO × Botany Illustrated）';
     }
     try {
       await ensureLoaded();
@@ -311,6 +484,7 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
 
     const enCount = state.vaultStats?.dictTerms || enDict?.stats?.totalTerms || 5453;
     const latinCount = state.vaultStats?.latinTerms || latinDict?.stats?.totalTerms || 19842;
+    const mabCount = state.vaultStats?.mabEntries || mabDict?.stats?.totalEntries || 25743;
 
     let resultsHtml = '';
     if (curMode === 'en') {
@@ -329,15 +503,18 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
         resultsHtml = `
           <div class="empty-state">
             英文植物詞典暫無「${esc(query)}」的直接條目。<br/>
-            <span style="font-size:0.82rem; color:var(--ink-3);">如係植物拉丁屬名或種加詞，可一鍵切換至拉丁詞源庫查閱！</span><br/><br/>
-            <button type="button" class="btn btn-soft btn-sm" data-switch-mode="latin">🏛️ 改於拉丁學名詞源庫查「${esc(query)}」→</button>
+            <span style="font-size:0.82rem; color:var(--ink-3);">如係植物拉丁科屬名、異名或命名人縮寫，可一鍵切換查詢！</span><br/><br/>
+            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="latin">🏛️ 改查拉丁詞源「${esc(query)}」→</button>
+              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="mabberley">📘 改查 Mabberley「${esc(query)}」→</button>
+            </div>
           </div>`;
       } else {
         resultsHtml = `
           ${exact ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary);">🎯 精準匹配：</div>${renderDictEntryCard(exact, { compact: true })}` : ''}
           ${items.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-3); margin-top:${exact ? '4px' : '0'};">${exact ? '相關／同字首詞條' : `共找到 ${total} 個符合詞條`}（顯示前 ${items.length} 項）：</div>${items.map((e) => renderDictEntryCard(e, { compact: true })).join('')}` : ''}`;
       }
-    } else {
+    } else if (curMode === 'latin') {
       const { exact, items, loreHits, total } = searchLatinEntries(latinDict, query, 18);
       if (!query) {
         resultsHtml = `
@@ -353,8 +530,11 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
         resultsHtml = `
           <div class="empty-state">
             4 本拉丁詞源參考書暫無「${esc(query)}」的直接條目。<br/>
-            <span style="font-size:0.82rem; color:var(--ink-3);">可試輸入較短拉丁字根（如 <code>micro</code>、<code>phyll</code>、<code>flori</code>），或切換查英文植物術語詞典。</span><br/><br/>
-            <button type="button" class="btn btn-soft btn-sm" data-switch-mode="en">📚 改於英文植物詞典查「${esc(query)}」→</button>
+            <span style="font-size:0.82rem; color:var(--ink-3);">可試輸入較短拉丁字根，或切換至 Mabberley 查閱科屬分類、異名與命名人！</span><br/><br/>
+            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="mabberley">📘 改查 Mabberley「${esc(query)}」→</button>
+              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="en">📚 改查英文植物詞典 →</button>
+            </div>
           </div>`;
       } else {
         resultsHtml = `
@@ -362,32 +542,66 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
           ${loreHits.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary); margin-top:4px;">🌸 花語與文化典故（Language of Flowers）：</div>${loreHits.map((x) => renderFlowerLoreCard(x, { compact: true })).join('')}` : ''}
           ${items.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-3); margin-top:${exact || loreHits.length ? '4px' : '0'};">${exact ? '相關／同字首拉丁詞條' : `共找到 ${total} 個符合詞條`}（顯示前 ${items.length} 項）：</div>${items.map((e) => renderLatinEntryCard(e, { compact: true })).join('')}` : ''}`;
       }
+    } else {
+      const { exact, items, authorHits, total } = searchMabberleyEntries(mabDict, query, 18, 'all');
+      if (!query) {
+        resultsHtml = `
+          <div class="card" style="background:var(--bg-alt); padding:12px 14px;">
+            <div style="font-size:0.84rem; font-weight:700; color:var(--primary); margin-bottom:7px;">📘 Mabberley 世界科屬、異名與命名人快查（點擊試查）：</div>
+            <div class="pill-bar" style="gap:6px;">
+              ${['Sapindaceae', 'Ficus', 'Acacia', 'Fadyenia', 'Adoxa', 'Camellia', 'Bauhinia', 'banyan', 'Merr.', 'Hance', 'Benth.', 'Hook.f.'].map((w) =>
+                `<button type="button" class="example-chip" data-dict-jump="${w}">${w}</button>`
+              ).join('')}
+            </div>
+          </div>`;
+      } else if (!exact && !items.length && !authorHits.length) {
+        resultsHtml = `
+          <div class="empty-state">
+            Mabberley's Plant-Book 暫無「${esc(query)}」的直接條目。<br/>
+            <span style="font-size:0.82rem; color:var(--ink-3);">如查詢種加詞字根（如 <code>microcarpa</code>）請切換至拉丁詞源庫！</span><br/><br/>
+            <button type="button" class="btn btn-soft btn-sm" data-switch-mode="latin">🏛️ 改查拉丁學名詞源「${esc(query)}」→</button>
+          </div>`;
+      } else {
+        resultsHtml = `
+          ${exact ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary);">🎯 精準科屬／條目匹配：</div>${renderMabberleyEntryCard(exact, { compact: true })}` : ''}
+          ${authorHits.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary); margin-top:4px;">👤 匹配植物命名人縮寫：</div>${authorHits.map((a) => renderMabberleyAuthorCard(a, { compact: true })).join('')}` : ''}
+          ${items.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-3); margin-top:${exact || authorHits.length ? '4px' : '0'};">${exact ? '相關／同字首條目' : `共找到 ${total} 個符合條目`}（顯示前 ${items.length} 項）：</div>${items.map((e) => renderMabberleyEntryCard(e, { compact: true })).join('')}` : ''}`;
+      }
     }
 
     const fullRoute = curMode === 'latin'
       ? `#/glossary?tab=latin${query ? `&q=${encodeURIComponent(query)}` : ''}`
-      : `#/glossary?tab=dict${query ? `&q=${encodeURIComponent(query)}` : ''}`;
+      : curMode === 'mabberley'
+        ? `#/glossary?tab=mabberley${query ? `&q=${encodeURIComponent(query)}` : ''}`
+        : `#/glossary?tab=dict${query ? `&q=${encodeURIComponent(query)}` : ''}`;
 
     body.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:11px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-          <div class="segmented" id="dict-modal-mode-seg">
-            <button type="button" data-dmode="en" class="${curMode === 'en' ? 'active' : ''}">📚 英文植物詞典 (${enCount.toLocaleString()})</button>
-            <button type="button" data-dmode="latin" class="${curMode === 'latin' ? 'active' : ''}">🏛️ 拉丁學名詞源 (${latinCount.toLocaleString()})</button>
+          <div class="segmented" id="dict-modal-mode-seg" style="flex-wrap:wrap;">
+            <button type="button" data-dmode="en" class="${curMode === 'en' ? 'active' : ''}">📚 英文詞典 (${enCount.toLocaleString()})</button>
+            <button type="button" data-dmode="latin" class="${curMode === 'latin' ? 'active' : ''}">🏛️ 拉丁詞源 (${latinCount.toLocaleString()})</button>
+            <button type="button" data-dmode="mabberley" class="${curMode === 'mabberley' ? 'active' : ''}">📘 Mabberley (${mabCount.toLocaleString()})</button>
           </div>
-          <a href="${fullRoute}" id="dict-open-full" class="btn btn-sm btn-soft">${curMode === 'latin' ? '🏛️ 開啟完整拉丁詞典 →' : '📚 開啟完整英文詞典 →'}</a>
+          <a href="${fullRoute}" id="dict-open-full" class="btn btn-sm btn-soft">${curMode === 'latin' ? '🏛️ 完整拉丁詞典 →' : curMode === 'mabberley' ? '📘 完整 Mabberley →' : '📚 完整英文詞典 →'}</a>
         </div>
 
         <div class="search-box">
           <input id="dict-modal-input" class="search-input" type="search" value="${esc(query)}"
-            placeholder="${curMode === 'latin' ? '輸入拉丁屬名、種加詞、字根或英文意思… 如：Ficus, microcarpa, sinensis, Nephrolepis, hongkongensis' : '輸入不懂的英文植物術語（支援複數／詞尾變形）… 如：acuminate, puberulent, caducous, stipules, indusium'}" autocomplete="off" />
+            placeholder="${curMode === 'latin'
+              ? '輸入拉丁屬名、種加詞、字根或英文意思… 如：Ficus, microcarpa, sinensis, hongkongensis'
+              : curMode === 'mabberley'
+                ? '輸入拉丁科名、屬名、異名、英文俗名或命名人縮寫… 如：Sapindaceae, Ficus, Fadyenia, banyan, Merr., Hance'
+                : '輸入不懂的英文植物術語（支援複數／詞尾變形）… 如：acuminate, puberulent, caducous, stipules, indusium'}" autocomplete="off" />
           ${query ? `<button type="button" id="dict-modal-clear" class="search-clear" title="清除">×</button>` : ''}
         </div>
 
         <div style="font-size:0.78rem; color:var(--ink-3);">
           ${curMode === 'latin'
             ? `收錄 <strong>${latinCount.toLocaleString()}</strong> 個拉丁學名詞源 ＋ <strong>${(latinDict?.stats?.totalLore || 954).toLocaleString()}</strong> 條花語典故（Names of Plants · Plant Names Simplified · Latin for Gardeners · Language of Flowers）`
-            : `收錄 <strong>${enCount.toLocaleString()}</strong> 個權威植物術語（Kew · CSIRO Illustrated · Botany Illustrated · 100% 離線）`}
+            : curMode === 'mabberley'
+              ? `收錄 <strong>${mabCount.toLocaleString()}</strong> 條世界植物科屬／異名／俗名 ＋ <strong>${(mabDict?.stats?.authors || state.vaultStats?.mabAuthors || 4096).toLocaleString()}</strong> 位植物命名人（<em>Mabberley's Plant-Book</em>, 4th ed. · 100% 離線）`
+              : `收錄 <strong>${enCount.toLocaleString()}</strong> 個權威植物術語（Kew · CSIRO Illustrated · Botany Illustrated · 100% 離線）`}
         </div>
 
         <div id="dict-modal-results" style="display:grid; gap:10px; max-height:54vh; overflow-y:auto; padding-right:2px;">
@@ -443,6 +657,10 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
         query = btn.dataset.dictJump;
         renderBody();
       });
+    });
+
+    body.querySelectorAll('[data-mab-local]').forEach((a) => {
+      a.addEventListener('click', () => dlg.close());
     });
   };
 

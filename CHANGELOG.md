@@ -5,6 +5,23 @@
 
 ---
 
+## v3.8.0 (2026-12-16) — Phase 11：《Mabberley's Plant-Book (4th ed.)》世界維管植物科屬大詞典與命名人縮寫庫
+### 新增與優化
+1. **《Mabberley's Plant-Book (4th ed.)》純 Python 向量 PDF 無損解析器**（`scripts/mabberley_parser.py` → `app/data/vault_mabberley.enc`）：
+   - 唯讀解析 `Reference/Mabberleys Plant-Book.pdf`（David J. Mabberley, 第 4 版, Cambridge Univ. Press, 2017，1,124 頁純文字向量 PDF，**0 OCR、0 亂碼、解析僅需 ~6 秒**）：
+     - **主體 A–Z 世界植物科屬詞典**：完整收錄 **25,746 條**（**876 個拉丁科**、**15,648 個拉丁屬**、**4,963 條拉丁異名 `=` 對照**、**4,259 條英文／各國俗名對照**），保留原書頁碼、所屬科與異名跳轉目標。
+     - **書尾植物命名人縮寫表（Authors' Names）**：完整解析 **4,097 位**植物學家標準命名人縮寫與生卒年（如 `L.`、`L.f.`、`Merr.`、`Benth.`、`Hook.f.`、`Hance`、`Aiton`、`Hassk.`、`Zucc.`，含括號變體展開）。
+     - **書尾通用植物／地理縮寫表（General Abbreviations）**：完整解析 **607 條**英文縮寫（如 `cosmop.`、`dioec.`、`fls`、`fr.`、`lvs`、`stip.`、`trop.`、`vasc.`）。
+   - 全數封裝為第 7 個獨立 AES-256-CTR ＋ HMAC-SHA256 加密庫 `app/data/vault_mabberley.enc`（2.02 MB，按需懶載入、與既有主密鑰共用，已解鎖手機更新後自動無縫解鎖；未解鎖公開版維持 0 洩漏）。
+2. **科／屬詳情頁 Mabberley 權威卡片 ＋ 全站學名命名人縮寫自動解讀**（`app/js/store.js`、`app/js/views/detailView.js`、`app/css/styles.css`）：
+   - 解鎖後於科、屬詳情頁新增可摺疊 **`📘 Mabberley's Plant-Book（4th ed. 權威科屬詞典）`** 卡片（支援經典科名如 `Leguminosae`/`Compositae` 及 APG IV 跨科對應、點擊異名／所屬科即時查詞、雙擊英文詞查字典，並自動偵測該條目內的縮寫提供 **`🔤 本條目常用英文縮寫速查`**）。
+   - 於每個科、屬、種詳情頁的 **`🏛️ 拉丁學名詞源、命名人與花語典故`** 卡片內自動解析學名尾部所有命名人縮寫（支援單一命名人如 `Merr.`、`L. f.` 及括號基名組合作者如 `(Aiton) Hassk.`），嚴格有據可查，絕不杜撰。
+3. **術語詞典 4 分頁 ＋ 頂部 `📖` 三模式即時查字典**（`app/js/views/glossaryView.js`、`app/js/dictModal.js`、`app/js/app.js`、`app/js/views/notebookView.js`、`app/sw.js`）：
+   - `術語詞典` 新增第 4 分頁 **`📘 Mabberley (25,746)`**（7 類篩選：`全部`／`拉丁科`／`拉丁屬`／`＝ 異名對照`／`俗名`／`👤 命名人縮寫`／`🔤 書中縮寫` ＋ A–Z 索引 ＋ 一鍵直達本 App 科屬詳情頁）；頂部 `📖` 彈窗同步升級為 `英文詞典`｜`拉丁詞源`｜`Mabberley` 三模式。
+   - Service Worker 升版至 `hk-flora-v15`，將 `data/vault_mabberley.enc` 納入行山離線包；`⚙ 設定` 新增 Mabberley 統計數據。
+
+---
+
 ## v3.7.0 (2026-12-16) — Phase 10：中國維管植物三部權威科屬專著（生命之樹 × 科屬詞典 × 科屬誌 ＋ 分屬檢索表）與全國科屬擴充
 ### 新增與優化
 1. **三部中國維管植物權威 PDF 全書本機 OCR 與結構化解析**（`scripts/cn_flora_ocr_parser.py` → `app/data/vault_cn_flora.enc`）：
