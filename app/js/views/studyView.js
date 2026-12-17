@@ -65,6 +65,7 @@ export function renderStudyView(root) {
     ${isVaultUnlocked() ? `
       <div class="mobile-learn-switch">
         <a href="#/glossary">📖 術語詞典</a>
+        <a href="#/botany">🌱 植物課堂</a>
         <a href="#/study" class="active">🃏 閃卡測驗</a>
       </div>` : ''}
     <div class="page-hero">

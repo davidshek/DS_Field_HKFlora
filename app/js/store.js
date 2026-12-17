@@ -56,6 +56,10 @@ export const state = {
   latinByKey: null,
   flowerLoreBySci: null,
   flowerLoreByGenus: null,
+  biblePlants: null,
+  bibleBySpecies: null,
+  bibleByGenus: null,
+  botanyCourse: null,
   mabberley: null,
   mabByKey: null,
   mabAuthorByKey: null,
@@ -91,6 +95,7 @@ export const state = {
   notes: {},              // { 'species:S_HK_7924': 'my study notes' }
   tags: {},               // { 'species:S_HK_7924': ['紅樹林', '海邊必認'] }
   photoLog: {},           // { 'species:S_HK_7924': { shots: ['whole',...], traits: ['leafMargin:Entire 全緣',...], updatedAt } }
+  botanyRead: {},         // { 'ch01_s1': { ts } } — Botany for Gardeners reading progress
   compareList: [],        // up to 3 species IDs for side-by-side field comparison
   sightings: [],          // Loaded from IndexedDB: [{ id, taxonId, rank, sci, zh, lat, lng, place, date, note, photos: [dataUrl], shots: [], traits: [] }]
   fieldNotes: [],         // Loaded from IndexedDB v2: [{ id, title, category, tags, content, photos, pinned, createdAt, updatedAt }]
@@ -216,6 +221,7 @@ function loadLocal() {
     if (saved.notes) state.notes = saved.notes;
     if (saved.tags) state.tags = saved.tags;
     if (saved.photoLog) state.photoLog = saved.photoLog;
+    if (saved.botanyRead) state.botanyRead = saved.botanyRead;
   } catch (_) {}
 }
 
@@ -231,6 +237,7 @@ export function saveLocal() {
         notes: state.notes,
         tags: state.tags,
         photoLog: state.photoLog,
+        botanyRead: state.botanyRead,
       })
     );
   } catch (_) {}
@@ -296,6 +303,22 @@ export function toggleKnown(spId) {
 
 export function isKnown(spId) {
   return !!state.known[spId];
+}
+
+export function isBotanyRead(secId) {
+  return !!state.botanyRead[secId];
+}
+
+export function toggleBotanyRead(secId) {
+  if (!secId) return false;
+  if (state.botanyRead[secId]) {
+    delete state.botanyRead[secId];
+    saveLocal();
+    return false;
+  }
+  state.botanyRead[secId] = { ts: Date.now() };
+  saveLocal();
+  return true;
 }
 
 export function saveTaxonNote(rank, id, text) {
@@ -761,6 +784,7 @@ export function exportUserBackup(includePhotos = true) {
       notes: state.notes,
       tags: state.tags,
       photoLog: state.photoLog,
+      botanyRead: state.botanyRead,
       sightings: sightingsExport,
       fieldNotes: fieldNotesExport,
     },
@@ -785,6 +809,7 @@ export async function importUserBackup(jsonText) {
     }
   }
   if (parsed.photoLog) Object.assign(state.photoLog, parsed.photoLog);
+  if (parsed.botanyRead) Object.assign(state.botanyRead, parsed.botanyRead);
   saveLocal();
   if (Array.isArray(parsed.sightings)) {
     for (const s of parsed.sightings) {
@@ -1101,6 +1126,15 @@ export function getHkTreeGuide(rank, id) {
   return null;
 }
 
+export function getHkFunStories(rank, id) {
+  if (!isVaultUnlocked() || !state.vaultHkTrees?.hkFun) return [];
+  const hf = state.vaultHkTrees.hkFun;
+  if (rank === 'species') return hf.species?.[id] || [];
+  if (rank === 'genus') return hf.genera?.[id] || [];
+  if (rank === 'family') return hf.families?.[id] || [];
+  return [];
+}
+
 export async function getTopKeys() {
   if (!state.topKeys) {
     state.topKeys = await fetch('./data/top_keys.json').then((r) => r.json());
@@ -1246,12 +1280,172 @@ export async function getLatinDict() {
       return rec;
     });
 
-    state.latinDict = { ...raw, entries, lore };
+    // Build A Dictionary of Bible Plants (87 entries) + attach matching HK/China Chinese taxon names for bilingual search
+    const spByBi = new Map();
+    for (const s of state.species) {
+      const bi = (s.sShort || s.sci || '').trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
+      if (bi && (!spByBi.has(bi) || s.hk)) spByBi.set(bi, s);
+    }
+    const genByLow = new Map();
+    for (const g of state.genera) {
+      const gl = (g.sci || '').trim().split(/\s+/)[0].toLowerCase();
+      if (gl && (!genByLow.has(gl) || g.hk)) genByLow.set(gl, g);
+    }
+
+    const bibleBySpecies = new Map();
+    const bibleByGenus = new Map();
+    const biblePlants = (raw.biblePlants || []).map((bp) => {
+      const localLinks = [];
+      const seenLink = new Set();
+      const matchedGenSet = new Set();
+      const zhNames = [];
+      for (const spName of bp.sp || []) {
+        const bi = spName.toLowerCase();
+        const hitSp = spByBi.get(bi);
+        if (hitSp && !seenLink.has(`s:${hitSp.id}`)) {
+          seenLink.add(`s:${hitSp.id}`);
+          matchedGenSet.add(bi.split(/\s+/)[0]);
+          const zh = taxonDisplayZh(hitSp);
+          if (zh) zhNames.push(zh);
+          if (hitSp.zhSZ) zhNames.push(hitSp.zhSZ);
+          localLinks.push({ rank: 'species', id: hitSp.id, zh: zh || hitSp.sShort, sci: hitSp.sShort || hitSp.sci, exact: true, hk: !!hitSp.hk });
+        }
+      }
+      for (const gName of bp.gen || []) {
+        const gl = gName.toLowerCase();
+        const hitGen = genByLow.get(gl);
+        if (hitGen && !seenLink.has(`g:${hitGen.id}`)) {
+          const zh = taxonDisplayZh(hitGen);
+          if (zh) zhNames.push(zh);
+          if (hitGen.zhSZ) zhNames.push(hitGen.zhSZ);
+          if (!matchedGenSet.has(gl)) {
+            seenLink.add(`g:${hitGen.id}`);
+            localLinks.push({ rank: 'genus', id: hitGen.id, zh: zh || hitGen.sci, sci: hitGen.sci, exact: false, hk: !!hitGen.hk });
+          }
+        }
+      }
+      localLinks.sort((a, b) => Number(b.exact) - Number(a.exact) || Number(b.hk) - Number(a.hk));
+
+      const rec = {
+        ...bp,
+        _k: (bp.t || '').toLowerCase(),
+        _localLinks: localLinks,
+        _q: normalizeSearch(
+          `${bp.t || ''} ${bp.sci || ''} ${(bp.sp || []).join(' ')} ${(bp.gen || []).join(' ')} ${(bp.bk || []).join(' ')} ${zhNames.join(' ')}`
+        ),
+        _d: `${(bp.q || '').toLowerCase()} ${(bp.d || '').toLowerCase()}`,
+      };
+      for (const spName of bp.sp || []) {
+        const bi = spName.toLowerCase();
+        if (!bibleBySpecies.has(bi)) bibleBySpecies.set(bi, []);
+        if (!bibleBySpecies.get(bi).includes(rec)) bibleBySpecies.get(bi).push(rec);
+      }
+      for (const gName of bp.gen || []) {
+        const gl = gName.toLowerCase();
+        if (!bibleByGenus.has(gl)) bibleByGenus.set(gl, []);
+        if (!bibleByGenus.get(gl).includes(rec)) bibleByGenus.get(gl).push(rec);
+      }
+      return rec;
+    });
+
+    state.latinDict = { ...raw, entries, lore, biblePlants };
     state.latinByKey = byKey;
     state.flowerLoreBySci = loreBySci;
     state.flowerLoreByGenus = loreByGenus;
+    state.biblePlants = biblePlants;
+    state.bibleBySpecies = bibleBySpecies;
+    state.bibleByGenus = bibleByGenus;
   }
   return state.latinDict;
+}
+
+/** Match a Species, Genus, or Family against A Dictionary of Bible Plants (87 entries). */
+export function lookupBiblePlants(rank, sciRaw, familyId = '') {
+  if (!state.biblePlants) return [];
+  const results = [];
+  const seen = new Set();
+  const push = (entry, matchType, matchLabel) => {
+    if (!entry || seen.has(entry.id)) return;
+    seen.add(entry.id);
+    results.push({ entry, matchType, matchLabel });
+  };
+
+  const clean = (sciRaw || '').trim().replace(/^[×x]\s+/i, '');
+  const toks = clean.split(/\s+/).filter(Boolean);
+  const genus = (toks[0] || '').toLowerCase();
+
+  if (rank === 'species') {
+    const ep = toks[1] && /^[a-z][a-z-]+$/.test(toks[1]) ? toks[1].toLowerCase() : '';
+    const bi = ep ? `${genus} ${ep}` : '';
+    if (bi && state.bibleBySpecies?.has(bi)) {
+      for (const bp of state.bibleBySpecies.get(bi)) push(bp, 'species', '精準對應本種');
+    }
+    if (genus && state.bibleByGenus?.has(genus)) {
+      for (const bp of state.bibleByGenus.get(genus)) push(bp, 'genus', `同屬聖經植物 (${toks[0]})`);
+    }
+    return results;
+  }
+
+  if (rank === 'genus') {
+    if (genus && state.bibleByGenus?.has(genus)) {
+      for (const bp of state.bibleByGenus.get(genus)) push(bp, 'genus', '本屬收錄');
+    }
+    return results;
+  }
+
+  if (rank === 'family' && familyId) {
+    for (const g of state.genera) {
+      if (g.fid !== familyId) continue;
+      const gl = (g.sci || '').trim().split(/\s+/)[0].toLowerCase();
+      if (gl && state.bibleByGenus?.has(gl)) {
+        for (const bp of state.bibleByGenus.get(gl)) {
+          push(bp, 'family', `本科屬：${g.sci}`);
+          if (results.length >= 8) return results;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+// ---------------- Botany for Gardeners (Brian Capon) Lazy Course Engine (v3.9.0) ----------------
+export async function getBotanyCourse() {
+  if (!isVaultUnlocked()) return null;
+  if (!state.botanyCourse) {
+    const raw = await decryptVaultAsset('./data/vault_botany.enc');
+    if (!raw) return null;
+    const flatSections = [];
+    const secById = new Map();
+    for (const part of raw.parts || []) {
+      for (const ch of part.chapters || []) {
+        for (const sec of ch.sections || []) {
+          const rec = {
+            ...sec,
+            partId: part.id,
+            partTitle: part.t,
+            chapterId: ch.id,
+            chapterNum: ch.num,
+            chapterTitle: ch.t,
+            _q: `${sec.t || ''} ${ch.t || ''} ${part.t || ''} ${sec.d || ''}`.toLowerCase(),
+          };
+          flatSections.push(rec);
+          secById.set(rec.id, rec);
+        }
+      }
+    }
+    flatSections.forEach((sec, idx) => {
+      sec._idx = idx;
+      sec._prevId = idx > 0 ? flatSections[idx - 1].id : '';
+      sec._nextId = idx < flatSections.length - 1 ? flatSections[idx + 1].id : '';
+    });
+    const glossary = (raw.glossary || []).map((g) => ({
+      ...g,
+      _k: (g.t || '').toLowerCase(),
+      _q: `${(g.t || '').toLowerCase()} ${(g.d || '').toLowerCase()}`,
+    }));
+    state.botanyCourse = { ...raw, _flatSections: flatSections, _secById: secById, glossary };
+  }
+  return state.botanyCourse;
 }
 
 /**

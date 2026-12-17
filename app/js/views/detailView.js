@@ -18,6 +18,7 @@ import {
   getFamilyDetail,
   getFamilyGuides,
   getGenusDetail,
+  getHkFunStories,
   getHkTreeGuide,
   getLatinDict,
   getMabberleyDict,
@@ -31,6 +32,7 @@ import {
   isSectionCollapsed,
   isSeen,
   isVaultUnlocked,
+  lookupBiblePlants,
   lookupMabberleyAuthors,
   lookupMabberleyEntry,
   PHOTO_SHOTS,
@@ -52,7 +54,7 @@ import { getBackTarget, goBack, navigate, taxonUrl } from '../router.js';
 import { QUICK_ID_SCHEMA } from '../compareModal.js';
 import { openLightbox, openSightingModal } from './notebookView.js';
 import { openTagModal } from '../tagModal.js';
-import { LATIN_SOURCE_META, openDictModal } from '../dictModal.js';
+import { LATIN_SOURCE_META, openDictModal, renderBiblePlantCard } from '../dictModal.js';
 
 const ORGAN_META = [
   { id: 'habit', zh: '習性與整體', en: 'Habit' },
@@ -239,6 +241,8 @@ export async function renderDetailView(root, rank, id, params) {
   const isCnOnly = detail.src === 'cn';
   const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
   const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
+  const hkFunStories = vaultOpen ? getHkFunStories(rank, id) : [];
+  const hkFunHtml = hkFunStories.length ? renderHkFunCard(hkFunStories, regKey) : '';
   const cnFloraInfo = (vaultOpen && (rank === 'family' || rank === 'genus')) ? getCnFloraInfo(rank, id) : null;
   const cnFloraHtml = cnFloraInfo ? renderCnFloraCard(rank, cnFloraInfo, regKey) : '';
   const cnKeyHtml = (rank === 'family' && cnFloraInfo?.flora?.k) ? renderCnGenusKeyCard(cnFloraInfo.flora, cnFloraInfo.apgAlias, regKey) : '';
@@ -246,6 +250,7 @@ export async function renderDetailView(root, rank, id, params) {
   const etymSci = (detail.sciShort || detail.sci || '').trim();
   const etymFullSci = (detail.sci || detail.sciShort || '').trim();
   const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, etymFullSci, regKey) : '';
+  const bibleCardHtml = vaultOpen ? renderBibleCard(rank, etymSci, rank === 'family' ? id : '', regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
   const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
   const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
@@ -324,9 +329,11 @@ export async function renderDetailView(root, rank, id, params) {
 
     ${guideHtml}
     ${hkTreeHtml}
+    ${hkFunHtml}
     ${cnFloraHtml}
     ${mabCardHtml}
     ${etymHtml}
+    ${bibleCardHtml}
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
@@ -628,6 +635,43 @@ export async function renderDetailView(root, rank, id, params) {
         .catch(() => {
           if (!etymContainer.isConnected) return;
           etymContainer.innerHTML = `<div style="font-size:0.84rem; color:var(--ink-3);">暫時未能載入拉丁學名詞源庫，請檢查網絡或到「野外紀錄 → 備份與離線包」更新離線資料。</div>`;
+        });
+    }
+  }
+
+  // Hydrate A Dictionary of Bible Plants Card (v3.9.0)
+  const bibleContainer = root.querySelector('#bible-card-body');
+  const bindBibleCardEvents = (container) => {
+    container?.querySelectorAll('[data-dict-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => openDictModal(btn.dataset.dictJump, { mode: 'bible' }));
+    });
+    if (vaultOpen && container) {
+      container.querySelectorAll('.bible-text-en').forEach((el) => {
+        el.addEventListener('dblclick', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) openDictModal(w, { mode: 'en' });
+        });
+      });
+    }
+  };
+  if (bibleContainer) {
+    if (state.latinDict) {
+      bindBibleCardEvents(bibleContainer);
+    } else {
+      getLatinDict()
+        .then(() => {
+          if (!bibleContainer.isConnected) return;
+          const inner = renderBibleCardInner(rank, etymSci, rank === 'family' ? id : '');
+          if (!inner) {
+            bibleContainer.closest('.bible-card')?.remove();
+            return;
+          }
+          bibleContainer.innerHTML = inner;
+          bindBibleCardEvents(bibleContainer);
+        })
+        .catch(() => {
+          bibleContainer.closest('.bible-card')?.remove();
         });
     }
   }
@@ -1653,6 +1697,112 @@ function renderCnGenusKeyCard(floraRec, apgAlias, regKey) {
           此為《中國維管植物科屬誌》全國分屬檢索表純閱讀參考（原有香港互動檢索表維持獨立不受影響；頂部「繁／简」可即時切換）。
         </div>
         <pre class="cn-key-pre">${esc(keyText)}</pre>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.9.0 Collapsible 《香港有趣植物》 (Vol. 1-2) Ecological Story Card ----------------
+function renderHkFunCard(stories, regKey) {
+  if (!stories || !stories.length) return '';
+  const cKey = regKey('sec_hkfun');
+  const collapsed = isSectionCollapsed(cKey);
+  const volsText = Array.from(new Set(stories.map((s) => `第 ${s.vol} 冊`))).join('、');
+
+  return `
+    <section class="card hkfun-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">✨ 香港有趣植物（生態與趣味故事）</h3>
+          <span class="badge badge-native">${esc(volsText)} · ${stories.length} 篇</span>
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div style="display:grid; gap:12px;">
+          ${stories.map((st) => {
+            const paras = String(st.desc || '').split('\n').map((p) => p.trim()).filter(Boolean);
+            return `
+              <div class="hkfun-story-block">
+                <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:7px;">
+                  ${st.title ? `<strong style="color:var(--primary); font-size:0.95rem;">${esc(st.title)}</strong>` : ''}
+                  ${st.chapter && st.chapter !== st.title ? `<span class="badge badge-sz">單元：${esc(st.chapter)}</span>` : ''}
+                  <span class="badge badge-hk">第 ${esc(st.vol)} 冊 p.${esc(st.pages)}</span>
+                </div>
+                <div style="display:grid; gap:7px; font-size:0.9rem; line-height:1.72; color:var(--ink);">
+                  ${paras.map((p) => `<p style="margin:0;">${esc(p)}</p>`).join('')}
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+        <div style="margin-top:10px; font-size:0.76rem; color:var(--ink-3);">
+          出處：《香港有趣植物》第 1–2 冊（葉國樑著 · 郊野公園之友會／天地圖書，由原書掃描內頁離線辨識整理）
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.9.0 Collapsible A Dictionary of Bible Plants Card ----------------
+function renderBibleCardInner(rank, sci, familyId = '') {
+  const hits = lookupBiblePlants(rank, sci, familyId);
+  if (!hits.length) return '';
+  return `
+    <div style="display:grid; gap:10px;">
+      ${hits.map(({ entry, matchLabel }) => renderBiblePlantCard(entry, { compact: true, matchLabel, showLocalLinks: false })).join('')}
+    </div>
+    <div style="margin-top:9px; font-size:0.75rem; color:var(--ink-3);">
+      出處：<em>A Dictionary of Bible Plants</em>（Lytton John Musselman, Cambridge Univ. Press, 2012 · 雙擊英文詞可查植物詞典）
+    </div>
+  `;
+}
+
+function renderBibleCard(rank, sci, familyId, regKey) {
+  if (!sci && !familyId) return '';
+  if (state.latinDict) {
+    const inner = renderBibleCardInner(rank, sci, familyId);
+    if (!inner) return '';
+    const cKey = regKey('sec_bible');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card bible-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">✝️ 聖經植物典故（A Dictionary of Bible Plants）</h3>
+            <span class="badge badge-ochre-soft">劍橋原著考據</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <a href="#/glossary?tab=bible" class="btn btn-sm btn-soft" data-no-toggle>✝️ 全部 87 種</a>
+            ${renderCollapseChevron(collapsed)}
+          </div>
+        </div>
+        <div class="collapsible-body" id="bible-card-body" style="margin-top:10px;">
+          ${inner}
+        </div>
+      </section>
+    `;
+  }
+
+  const cKey = regKey('sec_bible');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card bible-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">✝️ 聖經植物典故（A Dictionary of Bible Plants）</h3>
+          <span class="badge badge-ochre-soft">劍橋原著考據</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <a href="#/glossary?tab=bible" class="btn btn-sm btn-soft" data-no-toggle>✝️ 全部 87 種</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" id="bible-card-body" style="margin-top:10px;">
+        <div style="font-size:0.84rem; color:var(--ink-3); padding:4px 0;">⏳ 正在比對聖經植物典故…</div>
       </div>
     </section>
   `;

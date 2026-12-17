@@ -10,12 +10,15 @@ import { normalizeSearch } from '../s2t.js';
 import { traitSvg } from '../svgIcons.js';
 import { taxonUrl } from '../router.js';
 import {
+  openDictModal,
+  renderBiblePlantCard,
   renderDictEntryCard,
   renderFlowerLoreCard,
   renderLatinEntryCard,
   renderMabberleyAbbrevCard,
   renderMabberleyAuthorCard,
   renderMabberleyEntryCard,
+  searchBiblePlants,
   searchDictEntries,
   searchLatinEntries,
   searchMabberleyEntries,
@@ -40,25 +43,31 @@ const ui = {
   mabKind: 'all',      // 'all' | 'f' | 'g' | 's' | 'c' | 'authors' | 'abbrevs'
   mabLetter: '',       // '' | 'A'..'Z'
   mabLimit: 60,
+  // A Dictionary of Bible Plants state (v3.9.0)
+  bibleQuery: '',
+  bibleFilter: 'all',  // 'all' | 'local' | 'OT' | 'NT'
+  bibleLetter: '',     // '' | 'A'..'Z'
 };
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
 function renderMainTabSwitcher(activeTab, dictCount, latinCount) {
   const mabCount = state.vaultStats?.mabEntries || state.mabberley?.stats?.totalEntries || 25746;
+  const bibleCount = state.vaultStats?.biblePlants || state.biblePlants?.length || 87;
   return `
     <div class="segmented glossary-main-tabs" id="glossary-main-tab">
       <button type="button" data-gtab="traits" class="${activeTab === 'traits' ? 'active' : ''}">🌿 形態術語</button>
       <button type="button" data-gtab="dict" class="${activeTab === 'dict' ? 'active' : ''}">📚 英文詞典 (${dictCount.toLocaleString()})</button>
       <button type="button" data-gtab="latin" class="${activeTab === 'latin' ? 'active' : ''}">🏛️ 拉丁詞源 (${latinCount.toLocaleString()})</button>
       <button type="button" data-gtab="mabberley" class="${activeTab === 'mabberley' ? 'active' : ''}">📘 Mabberley (${mabCount.toLocaleString()})</button>
+      <button type="button" data-gtab="bible" class="${activeTab === 'bible' ? 'active' : ''}">✝️ 聖經植物 (${bibleCount})</button>
     </div>`;
 }
 
 export async function renderGlossaryView(root, params) {
   if (params?.get('tab')) {
     const t = params.get('tab');
-    if (t === 'dict' || t === 'traits' || t === 'latin' || t === 'mabberley') ui.tab = t;
+    if (t === 'dict' || t === 'traits' || t === 'latin' || t === 'mabberley' || t === 'bible') ui.tab = t;
   }
   if (params?.get('kind') && ui.tab === 'mabberley') {
     ui.mabKind = params.get('kind');
@@ -72,6 +81,7 @@ export async function renderGlossaryView(root, params) {
     if (ui.tab === 'dict') ui.dictQuery = qv;
     else if (ui.tab === 'latin') ui.latinQuery = qv;
     else if (ui.tab === 'mabberley') ui.mabQuery = qv;
+    else if (ui.tab === 'bible') ui.bibleQuery = qv;
     else ui.query = qv;
   }
 
@@ -106,6 +116,15 @@ export async function renderGlossaryView(root, params) {
     return;
   }
 
+  if (ui.tab === 'bible') {
+    if (!state.latinDict) {
+      root.innerHTML = `<div class="loading-screen"><div class="spinner"></div><p>載入《A Dictionary of Bible Plants》聖經植物詞典（87 種）…</p></div>`;
+    }
+    const latinDict = await getLatinDict();
+    renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+    return;
+  }
+
   renderTraitsGlossaryView(root, dictCount, latinCount);
 }
 
@@ -120,6 +139,7 @@ function renderTraitsGlossaryView(root, dictCount, latinCount) {
   root.innerHTML = `
     <div class="mobile-learn-switch">
       <a href="#/glossary" class="active">📖 術語詞典</a>
+      <a href="#/botany">🌱 植物課堂</a>
       <a href="#/study">🃏 閃卡測驗</a>
     </div>
     <div class="page-hero">
@@ -215,6 +235,7 @@ function renderEnglishDictView(root, dict, dictCount, latinCount) {
   root.innerHTML = `
     <div class="mobile-learn-switch">
       <a href="#/glossary" class="active">📖 術語詞典</a>
+      <a href="#/botany">🌱 植物課堂</a>
       <a href="#/study">🃏 閃卡測驗</a>
     </div>
     <div class="page-hero">
@@ -355,6 +376,7 @@ function renderLatinDictView(root, latinDict, dictCount, latinCount) {
   root.innerHTML = `
     <div class="mobile-learn-switch">
       <a href="#/glossary" class="active">📖 術語詞典</a>
+      <a href="#/botany">🌱 植物課堂</a>
       <a href="#/study">🃏 閃卡測驗</a>
     </div>
     <div class="page-hero">
@@ -499,6 +521,7 @@ function renderMabberleyDictView(root, mab, dictCount, latinCount) {
   root.innerHTML = `
     <div class="mobile-learn-switch">
       <a href="#/glossary" class="active">📖 術語詞典</a>
+      <a href="#/botany">🌱 植物課堂</a>
       <a href="#/study">🃏 閃卡測驗</a>
     </div>
     <div class="page-hero">
@@ -633,6 +656,126 @@ function renderMabberleyDictView(root, mab, dictCount, latinCount) {
       ui.mabLimit = 60;
       renderMabberleyDictView(root, mab, dictCount, latinCount);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+}
+
+// ---------------- Tab 5: A Dictionary of Bible Plants (Musselman, 2012 — v3.9.0) ----------------
+function renderBiblePlantsView(root, latinDict, dictCount, latinCount) {
+  const all = latinDict?.biblePlants || [];
+  const localCnt = all.filter((e) => (e._localLinks || []).length > 0).length;
+  const otCnt = all.filter((e) => (e.tst || []).includes('OT')).length;
+  const ntCnt = all.filter((e) => (e.tst || []).includes('NT')).length;
+  const { items, total } = searchBiblePlants(all, ui.bibleQuery, 100, ui.bibleFilter, ui.bibleLetter);
+
+  root.innerHTML = `
+    <div class="mobile-learn-switch">
+      <a href="#/glossary" class="active">📖 術語詞典</a>
+      <a href="#/botany">🌱 植物課堂</a>
+      <a href="#/study">🃏 閃卡測驗</a>
+    </div>
+    <div class="page-hero">
+      <div>
+        <h1>✝️ 聖經植物詞典（<em>A Dictionary of Bible Plants</em>）</h1>
+        <p>完整收錄 Lytton John Musselman 原著（Cambridge Univ. Press, 2012）全書 <strong>${all.length}</strong> 種聖經植物、希伯來／希臘語原詞考據與聖經經文引用；支援英文名、中文名（如「無花果」「石榴」「沉香」）、拉丁學名及經卷搜尋，雙擊英文詞亦可即時查詞典！</p>
+      </div>
+      ${renderMainTabSwitcher('bible', dictCount, latinCount)}
+    </div>
+
+    <div class="browse-controls card" style="margin-bottom:12px;">
+      <div class="search-box">
+        <input id="bible-page-search" class="search-input" type="search" value="${esc(ui.bibleQuery)}"
+          placeholder="搜尋聖經植物英文名、中文名、拉丁學名或經卷… 如：Fig, Acacia, 石榴, 無花果, 沉香, Song of Solomon, Isaiah" autocomplete="off" />
+        ${ui.bibleQuery ? `<button type="button" id="bible-page-clear" class="search-clear">×</button>` : ''}
+      </div>
+
+      <div class="pill-bar" id="bible-filter-bar" style="gap:6px;">
+        <button type="button" class="pill ${ui.bibleFilter === 'all' ? 'active' : ''}" data-bflt="all">全部聖經植物 (${all.length})</button>
+        <button type="button" class="pill ${ui.bibleFilter === 'local' ? 'active' : ''}" data-bflt="local">🌿 本 App 已有對應植物 (${localCnt})</button>
+        <button type="button" class="pill ${ui.bibleFilter === 'OT' ? 'active' : ''}" data-bflt="OT">📜 舊約 OT (${otCnt})</button>
+        <button type="button" class="pill ${ui.bibleFilter === 'NT' ? 'active' : ''}" data-bflt="NT">✝️ 新約 NT (${ntCnt})</button>
+      </div>
+
+      <div class="dict-alpha-bar" id="bible-alpha-bar" aria-label="英文字母索引">
+        <button type="button" class="dict-alpha-btn ${ui.bibleLetter === '' ? 'active' : ''}" data-blet="">全部</button>
+        ${ALPHABET.map((ch) => `<button type="button" class="dict-alpha-btn ${ui.bibleLetter === ch ? 'active' : ''}" data-blet="${ch}">${ch}</button>`).join('')}
+      </div>
+    </div>
+
+    <div class="stats-strip" style="margin-bottom:10px;">
+      <span>
+        ${ui.bibleQuery
+          ? `搜尋「<strong>${esc(ui.bibleQuery)}</strong>」找到 <strong>${total}</strong> 種聖經植物`
+          : `共 <strong>${total}</strong> 種聖經植物${ui.bibleLetter ? `（字首 ${ui.bibleLetter}）` : ''} · 雙擊英文內文任何單字可即時查離線植物詞典`}
+      </span>
+    </div>
+
+    <div id="bible-page-list" style="display:grid; gap:10px;">
+      ${!items.length
+        ? `<div class="empty-state">暫無與「${esc(ui.bibleQuery)}」相符的聖經植物。可試清除篩選條件或輸入英文／拉丁學名。</div>`
+        : items.map((e) => renderBiblePlantCard(e)).join('')}
+    </div>
+  `;
+
+  root.querySelector('#glossary-main-tab').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-gtab]');
+    if (!b) return;
+    ui.tab = b.dataset.gtab;
+    renderGlossaryView(root);
+  });
+
+  const inp = root.querySelector('#bible-page-search');
+  let tmr = null;
+  inp.addEventListener('input', (e) => {
+    ui.bibleQuery = e.target.value;
+    clearTimeout(tmr);
+    tmr = setTimeout(() => {
+      const pos = inp.selectionStart;
+      renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+      const nextInp = root.querySelector('#bible-page-search');
+      if (nextInp) {
+        nextInp.focus();
+        try { nextInp.setSelectionRange(pos, pos); } catch (_) {}
+      }
+    }, 120);
+  });
+
+  root.querySelector('#bible-page-clear')?.addEventListener('click', () => {
+    ui.bibleQuery = '';
+    renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+    root.querySelector('#bible-page-search')?.focus();
+  });
+
+  root.querySelector('#bible-filter-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-bflt]');
+    if (!b) return;
+    ui.bibleFilter = b.dataset.bflt;
+    renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+  });
+
+  root.querySelector('#bible-alpha-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-blet]');
+    if (!b) return;
+    ui.bibleLetter = b.dataset.blet;
+    ui.bibleQuery = '';
+    renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+  });
+
+  root.querySelectorAll('[data-dict-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.bibleQuery = btn.dataset.dictJump;
+      ui.bibleLetter = '';
+      ui.bibleFilter = 'all';
+      renderBiblePlantsView(root, latinDict, dictCount, latinCount);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  root.querySelectorAll('.bible-text-en').forEach((el) => {
+    el.addEventListener('dblclick', (ev) => {
+      if (ev.target.closest('a, button')) return;
+      const w = (window.getSelection?.()?.toString?.() || '').trim().replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+      if (w && /^[A-Za-z][A-Za-z\-]{1,35}$/.test(w)) openDictModal(w, { mode: 'en' });
     });
   });
 }

@@ -5,6 +5,25 @@
 
 ---
 
+## v3.9.0 (2026-12-17) — Phase 12：聖經植物詞典 × 《Botany for Gardeners》植物課堂 × 《香港有趣植物》第 1–2 冊生態故事
+### 新增與優化
+1. **《A Dictionary of Bible Plants》聖經植物詞典完整整合**（`scripts/bible_plants_parser.py` → 併入 `app/data/vault_latin_dict.enc`）：
+   - 唯讀解析 `Reference/A Dictionary of Bible Plants.pdf`（Lytton John Musselman, Cambridge Univ. Press, 2012），修復 Palatino 字型 `/Encoding /Differences` 連字（`fi`/`fl`）並無損抽出全書 **87 種聖經植物**（`Acacia` 至 `Wormwood`，舊約 OT=78、新約 NT=38，0 亂碼、0 缺字），保留希伯來／希臘語原詞考據、聖經經文引用與完整英文專文。
+   - **雙入口設計與中英文通搜**：
+     - 解鎖後於對應科、屬、種詳情頁新增可摺疊 **`✝️ 聖經植物典故（A Dictionary of Bible Plants）`** 卡片（支援雙擊英文單字即時查植物詞典、點擊經卷標籤篩選）。
+     - `術語詞典` 新增第 5 分頁 **`✝️ 聖經植物 (87)`**（提供 `全部`／`🌿 本 App 已有對應植物 (75)`／`📜 舊約 OT`／`✝️ 新約 NT` 篩選與 A–Z 索引），頂部 `📖` 快查彈窗同步升級為 4 模式；記憶體中自動關聯香港／全國植物中文名，輸入中文（如「無花果」「石榴」「沉香」）、英文名、拉丁學名或經卷名（如 `Song of Solomon`）均可命中。
+2. **《Botany for Gardeners》獨立「植物課堂」分頁（`#/botany`）**（`scripts/botany_course_parser.py` → `app/data/vault_botany.enc`）：
+   - 唯讀解析 `Reference/Botany for Gardeners.pdf`（Brian Capon, Revised Edition, Timber Press, 2005），完整抽出全書 **6 大單元（Preface & Introduction ＋ Part I–V）、12 章、90 節（49,244 字）** 以及書尾 **384 條 Book Glossary 詞表**（由 `abscisic acid` 至 `zygote`，0 印前雜訊、0 亂碼），封裝為第 8 個輕量 AES-256 加密庫 `app/data/vault_botany.enc`（122.5 KB，按需懶載入）。
+   - 解鎖後於桌面頂部導覽列新增 **`植物課堂`** 分頁（手機版於「學習」子頁切換列提供 `📖 術語詞典` ｜ `🌱 植物課堂` ｜ `🃏 閃卡測驗`；未解鎖時完全隱藏且直接輸入 `#/botany` 自動導向首頁）。
+   - 堅持**原汁原味英文原文閱讀**（不擅加杜撰中文大綱），支援 **`✅ 已讀進度`**（持久化於 `localStorage` 並納入 JSON 備份匯出／匯入）、**`🎲 隨手學一節（未讀優先）`**、全書英文關鍵字搜尋、閱讀頁雙擊／「📖 點詞查字典」即時查離線植物詞典，以及原書 384 條 Glossary 檢索。
+3. **《香港有趣植物》第 1–2 冊全書本機 OCR 與物種詳情生態故事卡片**（`scripts/hk_fun_plants_ocr_parser.py` → 併入 `app/data/vault_hktrees.enc`）：
+   - 以 4 執行緒本機 Windows WinRT（`zh-Hant-HK` ＋ `en-US`）完成兩冊全部 **358 頁**掃描頁辨識並永久快取（`.gitignore` 忽略），結構化比對並收錄 **155 種香港植物 ＋ 13 個香港屬（共 177 篇生態與趣味故事）**，併入既有香港專著加密庫 `vault_hktrees.enc`。
+   - 依用戶確認**專注放於對應物種／屬／科詳情頁**（不另佔植物課堂分頁），解鎖後顯示可摺疊 **`✨ 香港有趣植物（生態與趣味故事）`** 卡片（標註冊數、頁碼、單元名與完整出處）。
+4. **快取與設定更新**（`app/sw.js`、`app/js/app.js`、`app/js/router.js`、`app/js/views/notebookView.js`）：
+   - Service Worker 升版至 `hk-flora-v16`，將 `js/views/botanyView.js` 與 `data/vault_botany.enc` 納入離線快取；`⚙ 設定` 統計清單補齊三本新書數據；公開版維持零洩漏。
+
+---
+
 ## v3.8.0 (2026-12-16) — Phase 11：《Mabberley's Plant-Book (4th ed.)》世界維管植物科屬大詞典與命名人縮寫庫
 ### 新增與優化
 1. **《Mabberley's Plant-Book (4th ed.)》純 Python 向量 PDF 無損解析器**（`scripts/mabberley_parser.py` → `app/data/vault_mabberley.enc`）：

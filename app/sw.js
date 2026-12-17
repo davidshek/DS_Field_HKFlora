@@ -1,5 +1,5 @@
-/* Hong Kong Field Flora — Offline-First Service Worker (v3.8.0) */
-const CACHE_NAME = 'hk-flora-v15';
+/* Hong Kong Field Flora — Offline-First Service Worker (v3.9.0) */
+const CACHE_NAME = 'hk-flora-v16';
 const TILE_CACHE = 'hk-flora-tiles-v1';
 
 const APP_SHELL = [
@@ -25,6 +25,7 @@ const APP_SHELL = [
   './js/views/traitKeyView.js',
   './js/views/detailView.js',
   './js/views/glossaryView.js',
+  './js/views/botanyView.js',
   './js/views/studyView.js',
   './js/views/notebookView.js',
   './data/meta.json',
@@ -41,6 +42,7 @@ const APP_SHELL = [
   './data/vault_hktrees.enc',
   './data/vault_cn_flora.enc',
   './data/vault_mabberley.enc',
+  './data/vault_botany.enc',
 ];
 
 self.addEventListener('install', (event) => {

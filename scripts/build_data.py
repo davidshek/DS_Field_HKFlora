@@ -53,6 +53,9 @@ from fern_excel_enricher import (  # noqa: E402
 from hk_trees_ocr_parser import norm_latin_key as norm_hktree_sci, parse_hk_trees  # noqa: E402
 from cn_flora_ocr_parser import parse_all_cn_flora  # noqa: E402
 from mabberley_parser import parse_mabberley_book  # noqa: E402
+from bible_plants_parser import parse_bible_plants  # noqa: E402
+from botany_course_parser import parse_botany_course  # noqa: E402
+from hk_fun_plants_ocr_parser import parse_hk_fun_plants  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -2900,8 +2903,28 @@ def main() -> None:
                 "hkTree": tree_card,
             }
 
+    # Parse 《香港有趣植物 (1) & (2)》 (358 pages WinRT OCR cached) & merge into vault_hktrees.enc!
+    hk_fun_sp_lookup = {
+        s["id"]: {"sciShort": s["sciShort"], "zhHK": s.get("zhHK", ""), "zhSZ": s.get("zhSZ", ""), "synonyms": s.get("synonyms", [])}
+        for s in species_list if s["isHK"]
+    }
+    hk_fun_gen_lookup = {
+        gid: {"sci": g["sci"], "zhHK": g.get("zhHK", ""), "zhSZ": g.get("zhSZ", "")}
+        for gid, g in genera.items() if g["isHK"]
+    }
+    hk_fun_fam_lookup = {
+        fid: {"sci": f["sci"], "zhHK": f.get("zhHK", ""), "zhSZ": f.get("zhSZ", "")}
+        for fid, f in families.items() if f["isHK"]
+    }
+    hk_fun_data = parse_hk_fun_plants(hk_fun_sp_lookup, hk_fun_gen_lookup, hk_fun_fam_lookup, REF_DIR, workers=4)
+    hkf_st = hk_fun_data["stats"]
+    print(
+        f"      HK Fun Plants (Vol.1-2) matched: {hkf_st['speciesMatched']} HK sps, "
+        f"{hkf_st['generaMatched']} HK gens, {hkf_st['familiesMatched']} HK fams ({hkf_st['totalStories']} stories)!"
+    )
+
     vault_hktrees_payload = {
-        "version": "1.0",
+        "version": "1.1",
         "source": "《香港觀賞樹木彙編》第 1–3 冊（歐陽卓立著 · 香港自然探索學會）",
         "stats": {
             "families": len(hktree_fam_guides),
@@ -2910,12 +2933,14 @@ def main() -> None:
             "newSpecies": len(hktree_new_sp_index),
             "totalSpecies": len(hktree_sp_overlay) + len(hktree_new_sp_index),
             "volumes": hk_trees_raw["stats"]["volumes"],
+            "hkFun": hkf_st,
         },
         "familyGuides": hktree_fam_guides,
         "genusGuides": hktree_gen_guides,
         "speciesOverlay": hktree_sp_overlay,
         "newSpeciesIndex": hktree_new_sp_index,
         "newSpeciesDetail": hktree_new_sp_detail,
+        "hkFun": hk_fun_data,
     }
     print(
         f"      HK Ornamental Trees matched: {len(hktree_fam_guides)} fams, {len(hktree_gen_guides)} gens, "
@@ -3109,6 +3134,25 @@ def main() -> None:
         f"{mab_st['authors']:,} authors + {mab_st['abbrevs']} abbrevs in {mab_st['parseSeconds']}s"
     )
 
+    # Parse 《A Dictionary of Bible Plants》(Cambridge Univ. Press, 2012) & merge into vault_latin_dict.enc!
+    bible_data = parse_bible_plants(REF_DIR)
+    bp_st = bible_data["stats"]
+    latin_dict["biblePlants"] = bible_data["entries"]
+    latin_dict["bibleSource"] = bible_data["source"]
+    latin_dict["stats"]["totalBiblePlants"] = bp_st["totalEntries"]
+    print(
+        f"      A Dictionary of Bible Plants: {bp_st['totalEntries']} entries "
+        f"(OT={bp_st['otEntries']}, NT={bp_st['ntEntries']}) in {bp_st['parseSeconds']}s -> merged into vault_latin_dict.enc"
+    )
+
+    # Parse 《Botany for Gardeners》(Brian Capon, Timber Press, 2005) -> dedicated encrypted vault_botany.enc!
+    botany_course_data = parse_botany_course(REF_DIR)
+    bc_st = botany_course_data["stats"]
+    print(
+        f"      Botany for Gardeners: {bc_st['parts']} parts, {bc_st['chapters']} chapters, "
+        f"{bc_st['sections']} sections ({bc_st['words']:,} words) + {bc_st['glossaryTerms']} glossary terms in {bc_st['parseSeconds']}s"
+    )
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
         "version": "1.1",
@@ -3145,6 +3189,13 @@ def main() -> None:
             "mabCommon": mab_st["common"],
             "mabAuthors": mab_st["authors"],
             "mabAbbrevs": mab_st["abbrevs"],
+            "biblePlants": bp_st["totalEntries"],
+            "botanyChapters": bc_st["chapters"],
+            "botanySections": bc_st["sections"],
+            "botanyGlossary": bc_st["glossaryTerms"],
+            "hkFunSpecies": hkf_st["speciesMatched"],
+            "hkFunGenera": hkf_st["generaMatched"],
+            "hkFunStories": hkf_st["totalStories"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3346,7 +3397,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.8.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.9.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3366,6 +3417,9 @@ def main() -> None:
     sizes["vault_mabberley.enc"] = encrypt_json_to_vault(
         mabberley_data, OUT_DIR / "vault_mabberley.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_botany.enc"] = encrypt_json_to_vault(
+        botany_course_data, OUT_DIR / "vault_botany.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3378,7 +3432,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.8.0",
+        "appVersion": "3.9.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3413,6 +3467,7 @@ def main() -> None:
             "data/vault_hktrees.enc",
             "data/vault_cn_flora.enc",
             "data/vault_mabberley.enc",
+            "data/vault_botany.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

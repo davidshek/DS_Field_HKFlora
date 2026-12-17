@@ -2259,3 +2259,189 @@ mark.hl {
   background: var(--bg);
   border: 1px solid var(--border);
 }
+
+/* ---------------- v3.9.0: HK Fun Plants, Bible Plants & Botany for Gardeners Course ---------------- */
+.hkfun-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #2E8B57;
+}
+.hkfun-story-block + .hkfun-story-block {
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.bible-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #8B5A2B;
+}
+.bible-entry-card {
+  border-left: 3px solid #8B5A2B;
+}
+.bible-scripture-box {
+  margin: 6px 0 8px;
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: rgba(139, 90, 43, 0.08);
+  border-left: 3px solid #8B5A2B;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+[data-theme="dark"] .bible-scripture-box {
+  background: rgba(205, 148, 86, 0.12);
+  border-left-color: #CD9456;
+}
+.badge-ochre-soft {
+  background: rgba(182, 121, 34, 0.14);
+  color: #8B5A2B;
+  border: 1px solid rgba(182, 121, 34, 0.32);
+}
+[data-theme="dark"] .badge-ochre-soft {
+  background: rgba(212, 155, 68, 0.18);
+  color: #F2C98A;
+  border-color: rgba(212, 155, 68, 0.35);
+}
+
+/* Botany for Gardeners Course (#/botany) */
+.botany-part-card {
+  padding: 13px 15px;
+  border-left: 4px solid var(--primary);
+}
+.botany-part-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.botany-part-summary::-webkit-details-marker {
+  display: none;
+}
+.botany-chapters-wrap {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 14px;
+}
+.botany-chapter-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+.botany-chapter-title {
+  font-weight: 800;
+  font-size: 0.94rem;
+  color: var(--ink);
+}
+.botany-sec-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 7px;
+}
+.botany-sec-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--ink);
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.14s, background-color 0.14s;
+}
+.botany-sec-item:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.botany-sec-item.is-read {
+  border-color: rgba(30, 77, 59, 0.32);
+  background: rgba(30, 77, 59, 0.05);
+}
+[data-theme="dark"] .botany-sec-item.is-read {
+  background: rgba(79, 179, 134, 0.09);
+}
+.botany-sec-status {
+  flex-shrink: 0;
+  font-size: 0.9rem;
+}
+.botany-sec-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 0.87rem;
+  line-height: 1.35;
+}
+.botany-sec-meta {
+  flex-shrink: 0;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.botany-reader {
+  padding: 20px 24px;
+  max-width: 860px;
+  margin: 0 auto;
+}
+.botany-reader-head {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 16px;
+}
+.botany-reader-crumb {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: var(--ink-3);
+  margin-bottom: 4px;
+}
+.botany-reader-title {
+  margin: 0;
+  font-size: 1.48rem;
+  color: var(--primary);
+  line-height: 1.28;
+}
+.botany-prose {
+  font-family: Georgia, "Times New Roman", "Noto Serif", serif;
+  font-size: 1.02rem;
+  line-height: 1.82;
+  color: var(--ink);
+  display: grid;
+  gap: 14px;
+}
+.botany-prose p {
+  margin: 0;
+}
+.botany-prose.tap-dict-active {
+  cursor: pointer;
+}
+.botany-reader-foot {
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 600px) {
+  .botany-reader {
+    padding: 15px 14px;
+  }
+  .botany-reader-title {
+    font-size: 1.24rem;
+  }
+  .botany-prose {
+    font-size: 0.96rem;
+    line-height: 1.75;
+  }
+  .botany-sec-list {
+    grid-template-columns: 1fr;
+  }
+}

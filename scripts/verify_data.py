@@ -198,11 +198,44 @@ def main() -> None:
     assert total_hkt_sp >= 240, f"Expected >=240 HK Trees species, got {total_hkt_sp}"
     print(f"PASS: vault_hktrees.enc decrypted & verified! ({len(v_hkt['familyGuides'])} fams, {len(v_hkt['genusGuides'])} gens, {len(v_hkt['speciesOverlay'])} matched + {len(v_hkt['newSpeciesIndex'])} new sps)")
 
-    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora / mabberley in public bundles
+    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora / mabberley / v3.9.0 books in public bundles
     for fp in DATA_DIR.rglob("*.json"):
         txt = fp.read_text(encoding="utf-8")
-        for forbidden in ('"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編", '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"', "Mabberley's Plant-Book"):
+        for forbidden in (
+            '"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編",
+            '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"',
+            "Mabberley's Plant-Book",
+            "Dictionary of Bible Plants", "Botany for Gardeners", '"biblePlants"', "香港有趣植物", '"hkFun"',
+        ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
+
+    # Verify v3.9.0 HK Fun Plants (Vol.1-2) inside vault_hktrees.enc
+    hkfun = v_hkt.get("hkFun", {})
+    hkf_st = hkfun.get("stats", {})
+    assert hkf_st.get("speciesMatched", 0) >= 140, f"Low HK Fun Plants species count: {hkf_st}"
+    assert hkf_st.get("totalStories", 0) >= 160, f"Low HK Fun Plants story count: {hkf_st}"
+    print(
+        f"PASS: HK Fun Plants (Vol.1-2) verified in vault_hktrees.enc! "
+        f"({hkf_st['speciesMatched']} HK sps, {hkf_st['generaMatched']} HK gens, {hkf_st['totalStories']} stories)"
+    )
+
+    # Verify v3.9.0 Botany for Gardeners Vault (vault_botany.enc)
+    v_bot = decrypt_vault_to_json(DATA_DIR / "vault_botany.enc", pw)
+    b_st = v_bot.get("stats", {})
+    assert b_st.get("parts") == 6, f"Expected 6 Botany parts, got {b_st}"
+    assert b_st.get("chapters") == 12, f"Expected 12 Botany chapters, got {b_st}"
+    assert b_st.get("sections", 0) >= 85, f"Low Botany sections count: {b_st}"
+    assert b_st.get("glossaryTerms", 0) >= 350, f"Low Botany glossary terms: {b_st}"
+    bot_all_txt = " ".join(
+        s["d"] for p in v_bot["parts"] for ch in p["chapters"] for s in ch["sections"]
+    ) + " " + " ".join(g["d"] for g in v_bot["glossary"])
+    assert "\ufffd" not in bot_all_txt and not any(0xE000 <= ord(c) <= 0xF8FF for c in bot_all_txt), "Garbled text in vault_botany.enc!"
+    assert "_Botany" not in bot_all_txt, "Prepress _Botany slug leaked into vault_botany.enc!"
+    assert v_bot["glossary"][0]["t"].lower() == "abscisic acid", f"Unexpected first Botany glossary term: {v_bot['glossary'][0]}"
+    print(
+        f"PASS: vault_botany.enc decrypted & verified! "
+        f"({b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
+    )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)
     v_mab = decrypt_vault_to_json(DATA_DIR / "vault_mabberley.enc", pw)
@@ -266,7 +299,17 @@ def main() -> None:
         assert by_src.get(sk, 0) >= 900, f"Low/missing Latin source {sk}: {by_src.get(sk, 0)}"
     bad_pua = sum(1 for e in ldict["entries"] for d in e["defs"] if "\ufffd" in d["d"] or any(0xE000 <= ord(c) <= 0xF8FF for c in d["d"]))
     assert bad_pua == 0, f"Found {bad_pua} garbled Latin entries!"
-    print(f"PASS: vault_latin_dict.enc decrypted & verified! ({ldict['stats']['totalTerms']:,} Latin terms + {ldict['stats']['totalLore']:,} flower lore)")
+
+    # Verify v3.9.0 A Dictionary of Bible Plants inside vault_latin_dict.enc
+    bplants = ldict.get("biblePlants", [])
+    assert len(bplants) >= 85, f"Low Bible Plants entry count: {len(bplants)}"
+    bp_titles = {e["t"].lower(): e for e in bplants}
+    for req_bp in ("acacia", "fig", "pomegranate", "saffron", "wormwood", "olive"):
+        assert req_bp in bp_titles, f"Missing expected Bible plant: {req_bp}"
+    bp_all_txt = " ".join((e.get("q", "") + " " + e.get("d", "")) for e in bplants)
+    assert "\ufffd" not in bp_all_txt and not any(0xE000 <= ord(c) <= 0xF8FF for c in bp_all_txt), "Garbled text in biblePlants!"
+    assert " rst " not in bp_all_txt and " ower" not in bp_all_txt, "Palatino fi/fl ligature dropout in biblePlants!"
+    print(f"PASS: vault_latin_dict.enc decrypted & verified! ({ldict['stats']['totalTerms']:,} Latin terms + {ldict['stats']['totalLore']:,} flower lore + {len(bplants)} Bible plants)")
     print("PASS: ZERO plaintext leakage in public app/data/ and ZERO passphrase trace in app/ & scripts/!")
 
     print(f"PASS: Phase 3 verified! Public APG4={apg4['totalFamilies']} fams ({apg4['changedCount']} changed/split), "
