@@ -10,6 +10,7 @@ import {
   clearCompare,
   esc,
   fmtZh,
+  getSpeciesBarkSummary,
   getSpeciesDetail,
   saveLocal,
   state,
@@ -24,6 +25,7 @@ export const QUICK_ID_SCHEMA = [
     sectionZh: '生長習性',
     rows: [
       { key: 'growthForm', en: 'Growth form', zh: '生長型' },
+      { key: 'bark', en: 'Bark', zh: '🪵 樹皮' },
       { key: 'climbingMethod', en: 'Climbing method', zh: '攀緣方式' },
       { key: 'habitats', en: 'Habitats', zh: '生境' },
     ],
@@ -69,6 +71,15 @@ export const QUICK_ID_SCHEMA = [
 
 const DETAIL_COMPARE_ROWS = [
   { id: 'habit', zh: '習性與整體', en: 'Habit', get: (d) => ({ en: d.fohk?.organs?.habit || '', zh: d.fosz?.organs?.habit || '' }) },
+  {
+    id: 'bark',
+    zh: '🪵 樹皮特徵',
+    en: 'Bark',
+    get: (d) => {
+      const b = getSpeciesBarkSummary(d);
+      return { en: b, zh: b, singleLang: true };
+    },
+  },
   { id: 'stem', zh: '莖與枝幹', en: 'Stem & Branches', get: (d) => ({ en: d.fohk?.organs?.stem || '', zh: d.fosz?.organs?.stem || '' }) },
   { id: 'leaf', zh: '葉', en: 'Leaf', get: (d) => ({ en: d.fohk?.organs?.leaf || '', zh: d.fosz?.organs?.leaf || '' }) },
   { id: 'flower', zh: '花序與花', en: 'Inflorescence & Flower', get: (d) => ({ en: d.fohk?.organs?.flower || '', zh: d.fosz?.organs?.flower || '' }) },

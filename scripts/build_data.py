@@ -59,6 +59,10 @@ from hk_fun_plants_ocr_parser import parse_hk_fun_plants  # noqa: E402
 from hk_poison_plants_parser import parse_hk_poison_plants  # noqa: E402
 from hk_herbs_ocr_parser import parse_hk_herbs  # noqa: E402
 from hk_naturalist_parser import parse_hk_naturalist  # noqa: E402
+from hk_edie_ferns_parser import parse_edie_ferns  # noqa: E402
+from hk_bentham1861_parser import parse_bentham1861  # noqa: E402
+from hk_kwangtung1912_parser import parse_kwangtung1912  # noqa: E402
+from hk_tree_omnibus_ocr_parser import parse_hk_tree_omnibus  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3436,6 +3440,76 @@ def main() -> None:
         f"({hkn_st['totalBacklinks']:,} backlinks)"
     )
 
+    # v3.12.0 (Phase 15): 4 Classic HK Flora Works -> vault_hk_classics.enc + vault_hktrees.enc + vault_botany.enc + vault_en_dict.enc!
+    edie_data = parse_edie_ferns(hknat_fams_all, hknat_gens_all, hknat_sps_all, REF_DIR)
+    bentham_data = parse_bentham1861(hknat_fams_all, hknat_gens_all, hknat_sps_all, REF_DIR)
+    kwangtung_data = parse_kwangtung1912(hknat_fams_all, hknat_gens_all, hknat_sps_all, REF_DIR)
+    omnibus_data = parse_hk_tree_omnibus(hknat_fams_all, hknat_gens_all, hknat_sps_all, REF_DIR)
+
+    # 1) Merge Urban Council 《香港樹木彙編》(Thrower) + Bark descriptions into vault_hktrees.enc
+    vault_hktrees_payload["hkOmnibus"] = {
+        "source": omnibus_data["source"],
+        "stats": omnibus_data["stats"],
+        "speciesOverlay": omnibus_data["speciesOverlay"],
+        "newSpeciesIndex": omnibus_data["newSpeciesIndex"],
+        "newSpeciesDetail": omnibus_data["newSpeciesDetail"],
+    }
+
+    # 2) Append 3 bonus historical & bark study units to vault_botany.enc (Botany Course)
+    for bonus_part in (edie_data["introPart"], bentham_data["prefacePart"], omnibus_data["introPart"]):
+        if bonus_part and bonus_part.get("chapters") and bonus_part["chapters"][0].get("sections"):
+            botany_course_data["parts"].append(bonus_part)
+    botany_course_data["stats"]["parts"] = len(botany_course_data["parts"])
+    botany_course_data["stats"]["chapters"] = sum(len(p["chapters"]) for p in botany_course_data["parts"])
+    botany_course_data["stats"]["sections"] = sum(len(c["sections"]) for p in botany_course_data["parts"] for c in p["chapters"])
+
+    # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
+    dict_by_key = {e["t"].lower(): e for e in botanical_dict.get("entries", [])}
+    edie_gloss_added = 0
+    edie_gloss_enriched = 0
+    for ge in edie_data.get("glossary", []):
+        k = ge["t"].lower()
+        if k in dict_by_key:
+            defs = dict_by_key[k].setdefault("defs", [])
+            if not any(d.get("s") == "Edie1978" for d in defs):
+                defs.append({"s": "Edie1978", "d": ge["d"]})
+                edie_gloss_enriched += 1
+        else:
+            new_e = {"t": ge["t"], "a": [], "defs": [{"s": "Edie1978", "d": ge["d"]}], "zh": ""}
+            botanical_dict["entries"].append(new_e)
+            dict_by_key[k] = new_e
+            edie_gloss_added += 1
+    botanical_dict["entries"].sort(key=lambda e: e["t"].lower())
+    botanical_dict["stats"]["totalTerms"] = len(botanical_dict["entries"])
+    botanical_dict["stats"]["edieFernTerms"] = edie_gloss_added + edie_gloss_enriched
+    print(f"      Merged Edie (1978) Fern Glossary into vault_en_dict.enc: +{edie_gloss_added} new, {edie_gloss_enriched} enriched")
+
+    # 4) Pack 3 Classic English HK Floras into dedicated lazy-loaded vault_hk_classics.enc
+    vault_hk_classics_payload = {
+        "version": "1.0",
+        "edie1978": {
+            "source": edie_data["source"],
+            "stats": edie_data["stats"],
+            "families": edie_data["families"],
+            "genera": edie_data["genera"],
+            "species": edie_data["species"],
+        },
+        "kwangtung1912": {
+            "source": kwangtung_data["source"],
+            "stats": kwangtung_data["stats"],
+            "families": kwangtung_data["families"],
+            "genera": kwangtung_data["genera"],
+            "species": kwangtung_data["species"],
+        },
+        "bentham1861": {
+            "source": bentham_data["source"],
+            "stats": bentham_data["stats"],
+            "families": bentham_data["families"],
+            "genera": bentham_data["genera"],
+            "species": bentham_data["species"],
+        },
+    }
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
         "version": "1.1",
@@ -3473,8 +3547,8 @@ def main() -> None:
             "mabAuthors": mab_st["authors"],
             "mabAbbrevs": mab_st["abbrevs"],
             "biblePlants": bp_st["totalEntries"],
-            "botanyChapters": bc_st["chapters"],
-            "botanySections": bc_st["sections"],
+            "botanyChapters": botany_course_data["stats"]["chapters"],
+            "botanySections": botany_course_data["stats"]["sections"],
             "botanyGlossary": bc_st["glossaryTerms"],
             "hkFunSpecies": hkf_st["speciesMatched"],
             "hkFunGenera": hkf_st["generaMatched"],
@@ -3491,6 +3565,16 @@ def main() -> None:
             "hkNatLinkedTaxa": hkn_st["linkedTaxaTotal"],
             "hkNatTotalLinks": hkn_st["totalBacklinks"],
             "hkNatWords": hkn_st["words"],
+            "edieFernsSpecies": edie_data["stats"]["matchedSpecies"],
+            "edieFernsFamilies": edie_data["stats"]["matchedFamilies"],
+            "edieFernsGenera": edie_data["stats"]["matchedGenera"],
+            "bentham1861Species": bentham_data["stats"]["matchedSpecies"],
+            "bentham1861Families": bentham_data["stats"]["matchedFamilies"],
+            "kwangtung1912Species": kwangtung_data["stats"]["matchedSpecies"],
+            "kwangtung1912Families": kwangtung_data["stats"]["matchedFamilies"],
+            "hkOmnibusTrees": omnibus_data["stats"]["totalTrees"],
+            "hkOmnibusBark": omnibus_data["stats"]["withBarkDesc"],
+            "hkOmnibusNewSpecies": omnibus_data["stats"]["newSpecies"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3692,7 +3776,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.11.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.12.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3718,6 +3802,9 @@ def main() -> None:
     sizes["vault_hknat.enc"] = encrypt_json_to_vault(
         hknat_data, OUT_DIR / "vault_hknat.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_hk_classics.enc"] = encrypt_json_to_vault(
+        vault_hk_classics_payload, OUT_DIR / "vault_hk_classics.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3730,7 +3817,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.11.0",
+        "appVersion": "3.12.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3767,6 +3854,7 @@ def main() -> None:
             "data/vault_mabberley.enc",
             "data/vault_botany.enc",
             "data/vault_hknat.enc",
+            "data/vault_hk_classics.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

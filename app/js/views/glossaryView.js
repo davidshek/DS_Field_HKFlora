@@ -241,7 +241,7 @@ function renderEnglishDictView(root, dict, dictCount, latinCount) {
     <div class="page-hero">
       <div>
         <h1>📚 英文植物專用詞典（離線全庫）</h1>
-        <p>整合 <strong>The Kew Plant Glossary</strong>（邱園）、<strong>Illustrated Plant Glossary</strong>（CSIRO）及 <strong>Botany Illustrated</strong> 共 <strong>${(stats.totalTerms || 0).toLocaleString()}</strong> 個權威植物學詞條，睇英文植物誌遇生字即時查閱！</p>
+        <p>整合 <strong>The Kew Plant Glossary</strong>（邱園）、<strong>Illustrated Plant Glossary</strong>（CSIRO）、<strong>Botany Illustrated</strong> 及 <strong>Edie (1978) Ferns of Hong Kong</strong> 共 <strong>${(stats.totalTerms || 0).toLocaleString()}</strong> 個權威植物學詞條，睇英文植物誌遇生字即時查閱！</p>
       </div>
       ${renderMainTabSwitcher('dict', dictCount, latinCount)}
     </div>
@@ -258,6 +258,7 @@ function renderEnglishDictView(root, dict, dictCount, latinCount) {
         <button type="button" class="pill ${ui.dictSource === 'Kew' ? 'active' : ''}" data-dsrc="Kew">Kew Glossary (${(stats.kewRaw || 0).toLocaleString()})</button>
         <button type="button" class="pill ${ui.dictSource === 'CSIRO' ? 'active' : ''}" data-dsrc="CSIRO">Illustrated Plant Glossary (${(stats.csiroRaw || 0).toLocaleString()})</button>
         <button type="button" class="pill ${ui.dictSource === 'BotanyIllus' ? 'active' : ''}" data-dsrc="BotanyIllus">Botany Illustrated (${stats.botanyIllusRaw || 0})</button>
+        ${stats.edieFernTerms ? `<button type="button" class="pill ${ui.dictSource === 'Edie1978' ? 'active' : ''}" data-dsrc="Edie1978">🌿 Edie Ferns 1978 (${stats.edieFernTerms})</button>` : ''}
         <button type="button" class="pill ${ui.dictSource === 'zh' ? 'active' : ''}" data-dsrc="zh">🈶 附中文對照 (${stats.zhLinked || 0})</button>
       </div>
 

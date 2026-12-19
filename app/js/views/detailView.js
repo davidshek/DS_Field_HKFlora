@@ -18,11 +18,13 @@ import {
   getFamilyDetail,
   getFamilyGuides,
   getGenusDetail,
+  getHkClassics,
   getHkFunStories,
   getHkHerbInfo,
   getHkNaturalist,
   getHkPoisonInfo,
   getHkTreeGuide,
+  getHkTreeOmnibus,
   getLatinDict,
   getMabberleyDict,
   getSightingsForTaxon,
@@ -36,6 +38,7 @@ import {
   isSeen,
   isVaultUnlocked,
   lookupBiblePlants,
+  lookupHkClassicsForTaxon,
   lookupHkNaturalistForTaxon,
   lookupMabberleyAuthors,
   lookupMabberleyEntry,
@@ -246,6 +249,8 @@ export async function renderDetailView(root, rank, id, params) {
   const isCnOnly = detail.src === 'cn';
   const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
   const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
+  const hkOmnibusInfo = (vaultOpen && rank === 'species') ? (detail.hkOmnibus || getHkTreeOmnibus(id)) : null;
+  const hkOmnibusHtml = hkOmnibusInfo ? renderHkOmnibusCard(hkOmnibusInfo, regKey) : '';
   const hkPoisonInfo = (vaultOpen && rank === 'species') ? getHkPoisonInfo(id) : null;
   const hkPoisonHtml = hkPoisonInfo ? renderHkPoisonCard(hkPoisonInfo, regKey) : '';
   const hkHerbInfo = (vaultOpen && rank === 'species') ? getHkHerbInfo(id) : null;
@@ -261,6 +266,7 @@ export async function renderDetailView(root, rank, id, params) {
   const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, etymFullSci, regKey) : '';
   const bibleCardHtml = vaultOpen ? renderBibleCard(rank, etymSci, rank === 'family' ? id : '', regKey) : '';
   const hkNatCardHtml = vaultOpen ? renderHkNatCard(rank, id, regKey) : '';
+  const hkClassicsHtml = vaultOpen ? renderHkClassicsCard(rank, id, detail, isFernTaxon, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
   const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
   const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
@@ -307,7 +313,7 @@ export async function renderDetailView(root, rank, id, params) {
       ${renderApgSystemBox(rank, detail, fam)}
 
       <div class="detail-meta-strip">
-        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : detail.src === 'poison' ? 'badge-poison' : detail.src === 'hkherb' ? 'badge-herb' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.src === 'poison' ? '☠️ 醫管局毒理圖鑑' : detail.src === 'hkherb' ? '🌿 香港中草藥' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : (detail.src === 'hktree' || detail.src === 'hkomni') ? 'badge-native' : detail.src === 'poison' ? 'badge-poison' : detail.src === 'hkherb' ? 'badge-herb' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.src === 'hkomni' ? '🪵 香港樹木彙編（市政局）' : detail.src === 'poison' ? '☠️ 醫管局毒理圖鑑' : detail.src === 'hkherb' ? '🌿 香港中草藥' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
         ${vaultOpen && hkPoisonInfo?.entry?.isFungus ? `<span class="badge badge-poison">🍄 附錄：本地毒菇</span>` : (vaultOpen && hkPoisonInfo ? `<span class="badge badge-poison">☠️ 香港有毒植物</span>` : '')}
         ${vaultOpen && hkHerbInfo ? `<span class="badge badge-herb">🌿 香港中草藥（${esc(Array.from(new Set(hkHerbInfo.entries.map((x) => `第${x.vol}冊`))).join('、'))}）</span>` : ''}
         ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
@@ -343,12 +349,14 @@ export async function renderDetailView(root, rank, id, params) {
     ${hkPoisonHtml}
     ${hkHerbHtml}
     ${hkTreeHtml}
+    ${hkOmnibusHtml}
     ${hkFunHtml}
     ${cnFloraHtml}
     ${mabCardHtml}
     ${etymHtml}
     ${bibleCardHtml}
     ${hkNatCardHtml}
+    ${hkClassicsHtml}
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
@@ -743,6 +751,54 @@ export async function renderDetailView(root, rank, id, params) {
         })
         .catch(() => {
           hkNatContainer.closest('.hknat-card')?.remove();
+        });
+    }
+  }
+
+  // Hydrate 3 Classic English HK Floras Card (Bentham 1861 · Dunn & Tutcher 1912 · Edie Ferns 1978) (v3.12.0)
+  const classicsContainer = root.querySelector('#hkclassics-card-body');
+  const bindClassicsEvents = (cardEl) => {
+    if (!cardEl) return;
+    cardEl.querySelector('#hkclassics-tabs')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-clstab]');
+      if (!b) return;
+      const target = b.dataset.clstab;
+      cardEl.querySelectorAll('[data-clstab]').forEach((btn) => btn.classList.toggle('active', btn.dataset.clstab === target));
+      cardEl.querySelectorAll('[data-clspane]').forEach((p) => {
+        p.hidden = p.dataset.clspane !== target;
+      });
+    });
+    if (vaultOpen) {
+      cardEl.querySelectorAll('.hkclassics-prose').forEach((el) => {
+        el.addEventListener('dblclick', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) openDictModal(w, { mode: 'en' });
+        });
+      });
+    }
+  };
+  if (classicsContainer) {
+    const cardEl = classicsContainer.closest('.hkclassics-card');
+    if (state.hkClassics) {
+      bindClassicsEvents(cardEl);
+    } else {
+      getHkClassics()
+        .then(() => {
+          if (!classicsContainer.isConnected) return;
+          const hits = lookupHkClassicsForTaxon(rank, id);
+          if (!hits) {
+            cardEl?.remove();
+            return;
+          }
+          const badgeEl = cardEl?.querySelector('[data-classics-count]');
+          const availCnt = [hits.edie, hits.kwangtung, hits.bentham].filter(Boolean).length;
+          if (badgeEl) badgeEl.textContent = `${availCnt} 部經典收錄`;
+          classicsContainer.innerHTML = renderHkClassicsInner(hits, detail, isFernTaxon);
+          bindClassicsEvents(cardEl);
+        })
+        .catch(() => {
+          cardEl?.remove();
         });
     }
   }
@@ -2172,6 +2228,187 @@ function renderHkNatCard(rank, id, regKey) {
       </div>
       <div class="collapsible-body" id="hknat-card-body" style="margin-top:10px;">
         <div style="font-size:0.84rem; color:var(--ink-3);">⏳ 正在比對 1930–1941 年《The Hong Kong Naturalist》36 期歷史文獻…</div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.12.0 Urban Council 《香港樹木彙編》(Thrower) Dedicated Card with Top-Highlighted Bark Box ----------------
+function renderHkOmnibusCard(om, regKey) {
+  if (!om) return '';
+  const cKey = regKey('sec_hkomnibus');
+  const collapsed = isSectionCollapsed(cKey);
+  const paras = om.paras || [];
+
+  return `
+    <section class="card hkomnibus-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🪵 香港樹木彙編（市政局經典版）</h3>
+          <span class="badge badge-native">p.${esc(om.p)}</span>
+          ${om.bark ? `<span class="badge badge-ochre-soft">🪵 附樹皮專述</span>` : ''}
+          ${om.exotic ? `<span class="badge badge-exotic">* 栽培／引入喬木</span>` : `<span class="badge badge-native">本地原生喬木</span>`}
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div style="font-size:0.84rem; color:var(--ink-2); margin-bottom:8px;">
+          <strong>原書條目：</strong>${esc(om.zh)}${om.famZh ? `（${esc(om.famZh)}）` : ''} · <span class="sci-name">${esc(om.sci)}</span>
+        </div>
+
+        ${om.bark ? `
+          <div class="bark-highlight-box">
+            <div style="font-weight:800; color:#7C4A1B; font-size:0.88rem; margin-bottom:4px;">🪵 樹皮與樹幹特徵（Bark &amp; Trunk）</div>
+            <div style="font-size:0.9rem; line-height:1.68; color:var(--ink);">${esc(om.bark)}</div>
+          </div>` : ''}
+
+        <div style="display:grid; gap:8px; font-size:0.9rem; line-height:1.7; color:var(--ink);">
+          ${paras.map((p) => `<p style="margin:0;">${esc(p)}</p>`).join('')}
+        </div>
+
+        <div style="margin-top:10px; font-size:0.76rem; color:var(--ink-3);">
+          出處：香港市政局《香港樹木彙編》（杜羅華 S. L. Thrower 著），第 ${esc(om.p)} 頁（由高清原書跨頁離線辨識整理）。
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.12.0 Unified 3-Book Hong Kong Classic English Floras Card (1861 · 1912 · 1978) ----------------
+const EDIE_FIELD_LABELS = [
+  ['habit', 'Habit 習性'],
+  ['rhizome', 'Rhizome 根狀莖'],
+  ['stipes', 'Stipes 葉柄'],
+  ['lamina', 'Lamina 葉片'],
+  ['sori', 'Sori 孢子囊群'],
+  ['dist', 'Distribution 分佈與生境'],
+  ['notes', 'Field Recognition 野外辨識評註'],
+];
+
+function renderHkClassicsInner(hits, detail, isFernTaxon) {
+  const books = [];
+  if (hits.edie) books.push({ key: 'edie', label: '🌿 Edie Ferns (1978)', rec: hits.edie });
+  if (hits.kwangtung) books.push({ key: 'kwangtung', label: '📜 Dunn & Tutcher (1912)', rec: hits.kwangtung });
+  if (hits.bentham) books.push({ key: 'bentham', label: '📜 Bentham (1861)', rec: hits.bentham });
+  if (!books.length) return '';
+
+  // Ferns default to Edie 1978; flowering plants default to Bentham 1861 or Dunn & Tutcher 1912
+  let defaultKey = books[0].key;
+  if (!isFernTaxon) {
+    if (hits.bentham) defaultKey = 'bentham';
+    else if (hits.kwangtung) defaultKey = 'kwangtung';
+  }
+
+  const curSciLow = (detail.sciShort || detail.sci || '').trim().toLowerCase();
+
+  const renderPane = (b) => {
+    const r = b.rec;
+    const isDiffName = r.sci && curSciLow && r.sci.toLowerCase() !== curSciLow;
+    if (b.key === 'edie') {
+      const hasStruct = EDIE_FIELD_LABELS.some(([fk]) => r[fk]);
+      return `
+        <div class="hkclassics-pane" data-clspane="edie" ${b.key === defaultKey ? '' : 'hidden'}>
+          <div class="pill-bar" style="gap:6px; margin-bottom:9px;">
+            <span class="badge badge-fern">Ferns of Hong Kong (1978) · p.${esc(r.p)}</span>
+            ${r.name ? `<span class="badge ${isDiffName ? 'badge-ochre-soft' : 'badge-sz'}">${isDiffName ? '1978 原書舊名：' : '原書條目：'}<em>${esc(r.name)}</em></span>` : ''}
+          </div>
+          <div class="hkclassics-prose" style="display:grid; gap:7px; font-size:0.89rem; line-height:1.66; color:var(--ink);">
+            ${hasStruct
+              ? EDIE_FIELD_LABELS.map(([fk, flbl]) => r[fk]
+                ? `<div><strong style="color:var(--primary);">${flbl}: </strong><span>${esc(r[fk]).replace(/\n\n/g, '<br/><br/>')}</span></div>`
+                : ''
+              ).join('')
+              : (r.d ? `<p style="margin:0;">${esc(r.d).replace(/\n\n/g, '</p><p style="margin:6px 0 0;">')}</p>` : '')}
+          </div>
+          ${r.k ? `
+            <details class="card" style="margin-top:10px; padding:10px 12px; background:var(--bg);">
+              <summary style="cursor:pointer; font-weight:700; font-size:0.84rem; color:var(--primary);">🔑 1978 原書英文檢索表（點擊展開）</summary>
+              <pre class="cn-key-pre" style="margin-top:8px; font-family:Georgia, serif;">${esc(r.k)}</pre>
+            </details>` : ''}
+          <div class="cn-flora-cite">出處：<em>Ferns of Hong Kong</em>（H. H. Edie, Hong Kong University Press, 1978），p.${esc(r.p)}（雙擊英文詞可查離線植物詞典）。</div>
+        </div>`;
+    }
+
+    if (b.key === 'kwangtung') {
+      return `
+        <div class="hkclassics-pane" data-clspane="kwangtung" ${b.key === defaultKey ? '' : 'hidden'}>
+          <div class="pill-bar" style="gap:6px; margin-bottom:9px;">
+            <span class="badge badge-hk">Kew Bull. Add. Ser. X (1912) · p.${esc(r.p)}</span>
+            ${r.name ? `<span class="badge ${isDiffName ? 'badge-ochre-soft' : 'badge-sz'}">${isDiffName ? '1912 原書舊名：' : '原書條目：'}<em>${esc(r.name)}</em></span>` : ''}
+            ${r.fl ? `<span class="badge badge-both">🌸 Fl. ${esc(r.fl)}</span>` : ''}
+            ${r.hkLoc ? `<span class="badge badge-native">📍 含 1912 香港歷史地名</span>` : ''}
+          </div>
+          ${r.d ? `<div class="hkclassics-prose" style="font-size:0.89rem; line-height:1.68; color:var(--ink); font-family:Georgia, 'Times New Roman', serif;">${esc(r.d).replace(/\n\n/g, '<br/><br/>')}</div>` : ''}
+          ${r.k ? `
+            <details class="card" style="margin-top:10px; padding:10px 12px; background:var(--bg);">
+              <summary style="cursor:pointer; font-weight:700; font-size:0.84rem; color:var(--primary);">🔑 1912 原書英文檢索表（點擊展開）</summary>
+              <pre class="cn-key-pre" style="margin-top:8px; font-family:Georgia, serif;">${esc(r.k)}</pre>
+            </details>` : ''}
+          <div class="cn-flora-cite">出處：<em>Flora of Kwangtung and Hongkong (China)</em>（S. T. Dunn &amp; W. J. Tutcher, Royal Botanic Gardens, Kew, 1912），p.${esc(r.p)}（雙擊英文詞可查離線植物詞典）。</div>
+        </div>`;
+    }
+
+    // Bentham (1861)
+    return `
+      <div class="hkclassics-pane" data-clspane="bentham" ${b.key === defaultKey ? '' : 'hidden'}>
+        <div class="pill-bar" style="gap:6px; margin-bottom:9px;">
+          <span class="badge badge-both">Flora Hongkongensis (1861) · p.${esc(r.p)}</span>
+          ${r.name ? `<span class="badge ${isDiffName ? 'badge-ochre-soft' : 'badge-sz'}">${isDiffName ? '1861 原書舊名：' : '原書條目：'}<em>${esc(r.name)}</em></span>` : ''}
+        </div>
+        ${r.d ? `<div class="hkclassics-prose" style="font-size:0.89rem; line-height:1.7; color:var(--ink); font-family:Georgia, 'Times New Roman', serif;">${esc(r.d).replace(/\n\n/g, '<br/><br/>')}</div>` : ''}
+        <div class="cn-flora-cite">出處：<em>Flora Hongkongensis: A Description of the Flowering Plants and Ferns of the Island of Hongkong</em>（George Bentham, Lovell Reeve, London, 1861），p.${esc(r.p)}（雙擊英文詞可查離線植物詞典）。</div>
+      </div>`;
+  };
+
+  return `
+    ${books.length > 1 ? `
+      <div class="segmented cn-flora-tabs" id="hkclassics-tabs" style="margin-bottom:11px;">
+        ${books.map((b) => `<button type="button" data-clstab="${b.key}" class="${b.key === defaultKey ? 'active' : ''}">${esc(b.label)}</button>`).join('')}
+      </div>` : ''}
+    ${books.map(renderPane).join('')}
+  `;
+}
+
+function renderHkClassicsCard(rank, id, detail, isFernTaxon, regKey) {
+  if (state.hkClassics) {
+    const hits = lookupHkClassicsForTaxon(rank, id);
+    if (!hits) return '';
+    const availCnt = [hits.edie, hits.kwangtung, hits.bentham].filter(Boolean).length;
+    const cKey = regKey('sec_hkclassics');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card hkclassics-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🏛️ 香港經典英文植物誌（1861 · 1912 · 1978）</h3>
+            <span class="badge badge-both" data-classics-count>${availCnt} 部經典收錄</span>
+          </div>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body" id="hkclassics-card-body" style="margin-top:10px;">
+          ${renderHkClassicsInner(hits, detail, isFernTaxon)}
+        </div>
+      </section>
+    `;
+  }
+
+  const cKey = regKey('sec_hkclassics');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card hkclassics-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🏛️ 香港經典英文植物誌（1861 · 1912 · 1978）</h3>
+          <span class="badge badge-both" data-classics-count>載入索引中…</span>
+        </div>
+        ${renderCollapseChevron(collapsed)}
+      </div>
+      <div class="collapsible-body" id="hkclassics-card-body" style="margin-top:10px;">
+        <div style="font-size:0.84rem; color:var(--ink-3);">⏳ 正在比對 Bentham (1861) · Dunn &amp; Tutcher (1912) · Edie Ferns (1978)…</div>
       </div>
     </section>
   `;

@@ -2674,3 +2674,31 @@ mark.hl {
     padding-left: 32px;
   }
 }
+
+/* ---------------- v3.12.0: Urban Council HK Trees Omnibus, Bark Highlight & 1861-1978 Classics ---------------- */
+.hkomnibus-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #8B5A2B;
+}
+.bark-highlight-box {
+  margin: 0 0 12px;
+  padding: 10px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(139, 90, 43, 0.08);
+  border: 1px solid rgba(139, 90, 43, 0.28);
+  border-left: 4px solid #8B5A2B;
+}
+[data-theme="dark"] .bark-highlight-box {
+  background: rgba(196, 136, 72, 0.14);
+  border-color: rgba(196, 136, 72, 0.34);
+}
+[data-theme="dark"] .bark-highlight-box > div:first-child {
+  color: #E6B076 !important;
+}
+.hkclassics-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #3B5B6B;
+}
+.hkclassics-pane[hidden] {
+  display: none !important;
+}

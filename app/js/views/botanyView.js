@@ -272,8 +272,8 @@ function renderCourseOverview(root, course) {
     ${renderMobileLearnSwitch()}
     <div class="page-hero">
       <div>
-        <h1>🌱 植物課堂 · <em>Botany for Gardeners</em></h1>
-        <p>Brian Capon 原著（Revised Edition, Timber Press）原汁原味英文植物學入門：全書 <strong>${course.stats?.parts || 6} 大單元 · ${course.stats?.chapters || 12} 章 · ${totalSec} 節</strong> ＋ <strong>${glossCount} 條書尾詞表</strong>，並收錄《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 歷史全文庫！</p>
+        <h1>🌱 植物課堂 · <em>Botany for Gardeners</em> &amp; 香港植物專題</h1>
+        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》完整英文課程、<strong>Edie (1978) 蕨類生物學導論</strong>、<strong>Bentham (1861) 香港植物採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮辨識專題</strong>（共 <strong>${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
       </div>
       ${renderSubTabs('chapters', totalSec, glossCount)}
     </div>
@@ -396,7 +396,7 @@ function renderSectionReader(root, course, sec) {
 
       <footer class="botany-reader-foot">
         <div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:12px;">
-          Source: <em>Botany for Gardeners</em> (Brian Capon, Revised Edition, Timber Press, 2005), p.${sec.p}.
+          Source: ${sec.partSrc ? esc(sec.partSrc) : '<em>Botany for Gardeners</em> (Brian Capon, Revised Edition, Timber Press, 2005)'}, p.${sec.p}.
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           ${prevSec

@@ -61,6 +61,7 @@ export const state = {
   bibleByGenus: null,
   botanyCourse: null,
   hkNaturalist: null,
+  hkClassics: null,
   mabberley: null,
   mabByKey: null,
   mabAuthorByKey: null,
@@ -1055,6 +1056,34 @@ export async function loadAndApplyKfbgVault() {
             }
           }
         }
+        // Merge 市政局《香港樹木彙編》(Thrower, ~340 HK trees + dedicated Bark descriptions!)
+        const hko = hkt.hkOmnibus;
+        if (hko) {
+          for (const [sid, om] of Object.entries(hko.speciesOverlay || {})) {
+            const sp = state.spById.get(sid);
+            if (sp && om) {
+              sp.hasOmnibus = 1;
+              const extraQ = `${om.zh || ''} ${om.bark || ''}`;
+              if (extraQ.trim()) sp._q = `${sp._q} ${normalizeSearch(extraQ)}`;
+            }
+          }
+          for (const sRaw of hko.newSpeciesIndex || []) {
+            if (state.spById.has(sRaw.id)) continue;
+            const om = hko.newSpeciesDetail?.[sRaw.id]?.hkOmnibus;
+            const sObj = {
+              ...sRaw,
+              hasOmnibus: 1,
+              _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${om?.bark || ''}`),
+              _trSet: new Set(sRaw.tr || []),
+            };
+            state.species.push(sObj);
+            state.spById.set(sObj.id, sObj);
+            if (sObj.gid && state.generaDetail?.[sObj.gid]) {
+              const gList = state.generaDetail[sObj.gid].species || [];
+              if (!gList.includes(sObj.id)) gList.push(sObj.id);
+            }
+          }
+        }
       }
     } catch (_) {}
   }
@@ -1166,7 +1195,11 @@ export async function getGenusDetail(id) {
         }
       }
     }
-    for (const extraList of [state.vaultHkTrees?.hkPoison?.newSpeciesIndex, state.vaultHkTrees?.hkHerbs?.newSpeciesIndex]) {
+    for (const extraList of [
+      state.vaultHkTrees?.hkPoison?.newSpeciesIndex,
+      state.vaultHkTrees?.hkHerbs?.newSpeciesIndex,
+      state.vaultHkTrees?.hkOmnibus?.newSpeciesIndex,
+    ]) {
       for (const sRaw of extraList || []) {
         if (sRaw.gid && state.generaDetail[sRaw.gid]) {
           const arr = state.generaDetail[sRaw.gid].species || [];
@@ -1227,6 +1260,68 @@ export function getHkHerbInfo(spId) {
     disclaimerZh: hkh.disclaimerZh || '',
     disclaimerEn: hkh.disclaimerEn || '',
   };
+}
+
+/** v3.12.0: Urban Council 《香港樹木彙編》(Thrower) tree + bark info */
+export function getHkTreeOmnibus(spId) {
+  if (!isVaultUnlocked() || !state.vaultHkTrees?.hkOmnibus) return null;
+  const hko = state.vaultHkTrees.hkOmnibus;
+  return hko.speciesOverlay?.[spId] || hko.newSpeciesDetail?.[spId]?.hkOmnibus || null;
+}
+
+/**
+ * v3.12.0: Extract verbatim bark summary for Quick-ID & Side-by-Side Comparison (vault-gated).
+ * Priority: 1) Urban Council 《香港樹木彙編》 dedicated bark text,
+ *           2) FOHK/FOSZ/HKTrees verbatim bark sentence (never fabricated).
+ */
+export function getSpeciesBarkSummary(detail) {
+  if (!isVaultUnlocked() || !detail) return '';
+  const omni = getHkTreeOmnibus(detail.id);
+  if (omni?.bark) return omni.bark;
+
+  const stemZh = detail.fosz?.organs?.stem || '';
+  if (stemZh && /(树皮|樹皮|外皮|皮孔|纵裂|縱裂|剥落|剝落|板根)/.test(stemZh)) {
+    const sents = stemZh.split(/(?<=[。；;])/).filter((s) => /(树皮|樹皮|外皮|皮孔|纵裂|縱裂|剥落|剝落|板根)/.test(s));
+    if (sents.length) return fmtZh(sents.join('').trim());
+  }
+  const stemEn = detail.fohk?.organs?.stem || detail.fohk?.organs?.habit || '';
+  if (stemEn && /\bbark\b/i.test(stemEn)) {
+    const sents = stemEn.split(/(?<=[.;])\s+/).filter((s) => /\bbark\b/i.test(s));
+    if (sents.length) return sents.join(' ').trim();
+  }
+  return '';
+}
+
+let _hkClassicsPromise = null;
+
+/** v3.12.0: Lazy-decrypt 3 Classic English HK Floras (Bentham 1861, Dunn & Tutcher 1912, Edie Ferns 1978) */
+export async function getHkClassics() {
+  if (!isVaultUnlocked()) return null;
+  if (state.hkClassics) return state.hkClassics;
+  if (!_hkClassicsPromise) {
+    _hkClassicsPromise = decryptVaultAsset('./data/vault_hk_classics.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        state.hkClassics = raw;
+        return raw;
+      })
+      .finally(() => {
+        _hkClassicsPromise = null;
+      });
+  }
+  return _hkClassicsPromise;
+}
+
+/** Lookup matched entries across Bentham (1861), Dunn & Tutcher (1912), and Edie Ferns (1978) for a taxon. */
+export function lookupHkClassicsForTaxon(rank, id) {
+  const cls = state.hkClassics;
+  if (!cls || !id) return null;
+  const bucket = rank === 'family' ? 'families' : (rank === 'genus' ? 'genera' : 'species');
+  const edie = cls.edie1978?.[bucket]?.[id] || null;
+  const kwangtung = cls.kwangtung1912?.[bucket]?.[id] || null;
+  const bentham = cls.bentham1861?.[bucket]?.[id] || null;
+  if (!edie && !kwangtung && !bentham) return null;
+  return { edie, kwangtung, bentham };
 }
 
 export async function getTopKeys() {
@@ -1517,6 +1612,7 @@ export async function getBotanyCourse() {
             ...sec,
             partId: part.id,
             partTitle: part.t,
+            partSrc: part.src || '',
             chapterId: ch.id,
             chapterNum: ch.num,
             chapterTitle: ch.t,
@@ -2048,6 +2144,8 @@ export async function getSpeciesDetail(id) {
     det = state.vaultHkTrees.hkPoison.newSpeciesDetail[id];
   } else if (state.vaultHkTrees?.hkHerbs?.newSpeciesDetail?.[id]) {
     det = state.vaultHkTrees.hkHerbs.newSpeciesDetail[id];
+  } else if (state.vaultHkTrees?.hkOmnibus?.newSpeciesDetail?.[id]) {
+    det = state.vaultHkTrees.hkOmnibus.newSpeciesDetail[id];
   } else if (state.vaultKfbg?.speciesDetail?.[id]) {
     det = state.vaultKfbg.speciesDetail[id];
   } else {
@@ -2063,8 +2161,13 @@ export async function getSpeciesDetail(id) {
   if (!det) return null;
   const fMeta = state.vaultKfbg?.fernMetaById?.[id];
   const hkTree = state.vaultHkTrees?.speciesOverlay?.[id] || det.hkTree || null;
-  if (fMeta || hkTree) {
-    return { ...det, ...(fMeta || {}), ...(hkTree ? { hkTree } : {}) };
+  const barkSum = getSpeciesBarkSummary(det);
+  if (fMeta || hkTree || barkSum) {
+    const merged = { ...det, ...(fMeta || {}), ...(hkTree ? { hkTree } : {}) };
+    if (barkSum) {
+      merged.quickId = { ...(det.quickId || {}), bark: [barkSum] };
+    }
+    return merged;
   }
   return det;
 }

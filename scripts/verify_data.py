@@ -209,6 +209,8 @@ def main() -> None:
             "Atlas of Poisonous Plants", "毒理學參考化驗室", '"hkPoison"', "S_POISON_", "Amanita farinosa",
             "香港中草藥", '"hkHerbs"', "S_HERB_",
             "The Hong Kong Naturalist", '"hkNaturalist"', "vault_hknat.json",
+            "Ferns of Hong Kong", "Flora Hongkongensis", "Flora of Kwangtung",
+            '"hkOmnibus"', "S_OMNI_", "杜羅華", "vault_hk_classics.json",
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -237,6 +239,16 @@ def main() -> None:
         f"{hkh_st['matched']} matched + {hkh_st['newSpecies']} new)"
     )
 
+    # Verify v3.12.0 Urban Council HK Trees Omnibus + Bark inside vault_hktrees.enc
+    hko = v_hkt.get("hkOmnibus", {})
+    hko_st = hko.get("stats", {})
+    assert hko_st.get("totalTrees", 0) >= 280, f"Low HK Tree Omnibus count: {hko_st}"
+    assert hko_st.get("withBarkDesc", 0) >= 120, f"Low HK Tree Omnibus bark count: {hko_st}"
+    print(
+        f"PASS: Urban Council HK Trees Omnibus verified in vault_hktrees.enc! "
+        f"({hko_st['totalTrees']} trees: {hko_st['matchedExisting']} matched + {hko_st['newSpecies']} new, {hko_st['withBarkDesc']} with Bark desc)"
+    )
+
     # Verify v3.9.0 HK Fun Plants (Vol.1-2) inside vault_hktrees.enc
     hkfun = v_hkt.get("hkFun", {})
     hkf_st = hkfun.get("stats", {})
@@ -247,12 +259,12 @@ def main() -> None:
         f"({hkf_st['speciesMatched']} HK sps, {hkf_st['generaMatched']} HK gens, {hkf_st['totalStories']} stories)"
     )
 
-    # Verify v3.9.0 Botany for Gardeners Vault (vault_botany.enc)
+    # Verify v3.9.0+ Botany for Gardeners + v3.12.0 Bonus Units Vault (vault_botany.enc)
     v_bot = decrypt_vault_to_json(DATA_DIR / "vault_botany.enc", pw)
     b_st = v_bot.get("stats", {})
-    assert b_st.get("parts") == 6, f"Expected 6 Botany parts, got {b_st}"
-    assert b_st.get("chapters") == 12, f"Expected 12 Botany chapters, got {b_st}"
-    assert b_st.get("sections", 0) >= 85, f"Low Botany sections count: {b_st}"
+    assert b_st.get("parts", 0) >= 9, f"Expected >=9 Botany parts (6 Capon + 3 HK bonus), got {b_st}"
+    assert b_st.get("chapters", 0) >= 15, f"Expected >=15 Botany chapters, got {b_st}"
+    assert b_st.get("sections", 0) >= 98, f"Low Botany sections count: {b_st}"
     assert b_st.get("glossaryTerms", 0) >= 350, f"Low Botany glossary terms: {b_st}"
     bot_all_txt = " ".join(
         s["d"] for p in v_bot["parts"] for ch in p["chapters"] for s in ch["sections"]
@@ -282,6 +294,23 @@ def main() -> None:
         f"PASS: vault_hknat.enc decrypted & verified! "
         f"({hkn_st['issues']} issues, {hkn_st['articles']} articles, {hkn_st['botanyArticles']} botany, "
         f"{hkn_st['linkedFamilies']}F/{hkn_st['linkedGenera']}G/{hkn_st['linkedSpecies']}S = {hkn_st['totalBacklinks']:,} backlinks, 0 empty/garbled)"
+    )
+
+    # Verify v3.12.0 3 Classic English HK Floras Vault (vault_hk_classics.enc)
+    v_cls = decrypt_vault_to_json(DATA_DIR / "vault_hk_classics.enc", pw)
+    ed_st = v_cls.get("edie1978", {}).get("stats", {})
+    be_st = v_cls.get("bentham1861", {}).get("stats", {})
+    kw_st = v_cls.get("kwangtung1912", {}).get("stats", {})
+    assert ed_st.get("matchedSpecies", 0) >= 130, f"Low Edie 1978 matched ferns: {ed_st}"
+    assert be_st.get("matchedSpecies", 0) >= 650, f"Low Bentham 1861 matched species: {be_st}"
+    assert kw_st.get("matchedSpecies", 0) >= 1200, f"Low Dunn & Tutcher 1912 matched species: {kw_st}"
+    cls_blob = json.dumps(v_cls, ensure_ascii=False)
+    assert "\ufffd" not in cls_blob and not any(0xE000 <= ord(c) <= 0xF8FF for c in cls_blob), "Garbled text in vault_hk_classics.enc!"
+    print(
+        f"PASS: vault_hk_classics.enc decrypted & verified! "
+        f"(Edie 1978={ed_st['matchedSpecies']}S/{ed_st['matchedGenera']}G/{ed_st['matchedFamilies']}F, "
+        f"Bentham 1861={be_st['matchedSpecies']}S/{be_st['matchedFamilies']}F, "
+        f"Dunn & Tutcher 1912={kw_st['matchedSpecies']}S/{kw_st['matchedFamilies']}F, 0 garbled)"
     )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)

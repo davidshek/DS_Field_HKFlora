@@ -25,6 +25,7 @@ export const DICT_SOURCE_META = {
   Kew: { label: 'Kew Glossary', badge: 'badge-both', full: 'The Kew Plant Glossary (RBG Kew)' },
   CSIRO: { label: 'Illustrated Glossary', badge: 'badge-hk', full: 'Illustrated Plant Glossary (Enid Mayfield)' },
   BotanyIllus: { label: 'Botany Illustrated', badge: 'badge-direct', full: 'Botany Illustrated (Glimn-Lacy & Kaufman)' },
+  Edie1978: { label: 'Edie Ferns 1978', badge: 'badge-fern', full: 'Ferns of Hong Kong (H. H. Edie, HKU Press, 1978)' },
 };
 
 export const LATIN_SOURCE_META = {

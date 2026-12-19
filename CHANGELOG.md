@@ -5,6 +5,24 @@
 
 ---
 
+## v3.12.0 (2026-12-20) — Phase 15：四部香港經典植物專著（1861 · 1912 · 1978 · 市政局《香港樹木彙編》）× 全站樹皮辨識系統
+### 新增與優化
+1. **市政局《香港樹木彙編》（杜羅華 S. L. Thrower 著）全書 OCR 與全站「🪵 樹皮（Bark）」辨識系統**（`scripts/hk_tree_omnibus_ocr_parser.py` → 併入 `app/data/vault_hktrees.enc` ＋ `vault_botany.enc`）：
+   - 以左右半頁自動切割 ＋ 4 執行緒本機 Windows WinRT（`zh-Hant-HK` ＋ `en-US`）完成全書 191 個高清跨頁辨識並永久快取（`.gitignore` 忽略），解析出 **309 種香港喬木（282 種配對既有香港植物 ＋ 25 種補建香港栽培喬木）**，其中 **148 種**成功抽出原著顯式 **樹皮專述（`bark`）**。
+   - **三處整合樹皮與樹木專著內容**（`app/js/store.js`、`app/js/compareModal.js`、`app/js/views/detailView.js`）：
+     - 物種 **`🌿 野外一眼速認特徵表（Field Quick-ID）`** 與 **`⚖️ 植物種並排詳細對比`** 同步新增 **`🪵 樹皮 Bark`** 專屬列，解鎖後即時顯示並對比各樹種樹皮顏色、光滑／縱裂／剝落、皮孔與氣味特徵（結合市政局《香港樹木彙編》與原誌樹皮記載，絕不杜撰）。
+     - 物種詳情頁新增獨立可摺疊 **`🪵 香港樹木彙編（市政局經典版）`** 專卡，專卡頂部以醒目 **`🪵 樹皮與樹幹特徵（Bark & Trunk）`** 高亮框置頂呈現樹皮描述，下方完整列出習性、葉、花期、果實、香港分佈與原書頁碼。
+     - 將原書開篇 **樹皮辨識原理導論** 與 **中文樹木與樹皮形態術語詞表**（如「眼印」、「環狀隆紋」等）收錄為 `🌱 植物課堂` 新增專題單元。
+2. **三部香港經典英文植物誌（1861 × 1912 × 1978）合一三書頁籤專卡**（`scripts/hk_bentham1861_parser.py`、`scripts/hk_kwangtung1912_parser.py`、`scripts/hk_edie_ferns_parser.py` → `app/data/vault_hk_classics.enc`）：
+   - **《Flora Hongkongensis》（George Bentham, 1861）**：純 Python 內嵌文字層解析與歷史異名／模糊配對，涵蓋 **102 科、439 屬、738 種香港植物**（保留 1861 維多利亞英文形態描述、早年採集者與香港島老地名），並將 **1841–1861 香港植物採集史 Preface（2 節）**併入 `🌱 植物課堂`。
+   - **《Flora of Kwangtung and Hongkong》（S. T. Dunn & W. J. Tutcher, 1912）**：配對 **129 科、350 屬、1,390 種現有香港植物**（其中 **1,191 種**含 1912 年香港歷史地名分佈與花色花期標章 `🌸 Fl.`，附科屬英文檢索表），嚴守不新增純廣東省非香港物種原則。
+   - **《Ferns of Hong Kong》（H. H. Edie, 1978，香港大學出版社）**：無損解碼 UTF-16BE 文字層，配對 **39 科、50 屬、133 種香港蕨類**（保留 `Rhizome / Stipes / Lamina / Sori / Distribution / 野外辨識評註` 與分屬／分種檢索表）；開篇 **8 節蕨類生物學導論**併入 `🌱 植物課堂`，書尾 **118 條蕨類術語詞表（Glossary）**併入 `📖 英文詞典`（`Edie Ferns 1978` 來源徽章與篩選）。
+   - 三書封裝於第 10 個按需懶載入加密庫 `app/data/vault_hk_classics.enc`（579.1 KB），詳情頁整合為單張可摺疊 **`🏛️ 香港經典英文植物誌（1861 · 1912 · 1978）`** 三書頁籤專卡（蕨類預設優先 `Edie 1978`、開花植物優先 `Bentham 1861 / Dunn & Tutcher 1912`，支援雙擊英文查離線詞典）。
+3. **快取、設定與安全驗證**（`app/sw.js`、`app/js/app.js`、`app/js/views/notebookView.js`、`scripts/verify_data.py`）：
+   - Service Worker 升版至 `hk-flora-v19`，將 `data/vault_hk_classics.enc` 納入離線資料包；`⚙ 設定` 補齊四部專著與樹皮覆蓋數據；公開版維持零洩漏（263 科／1,433 屬／3,348 種不變）。
+
+---
+
 ## v3.11.0 (2026-12-20) — Phase 14：《The Hong Kong Naturalist》（1930–1941，36 期 443 篇全文典藏）× 香港植物雙向連結
 ### 新增與優化
 1. **《The Hong Kong Naturalist》（1930–1941，Vols. 1–10 ＋ Supplements 1, 2, 3, 6）全套 36 期 443 篇無損解析與雙向植物索引**（`scripts/hk_naturalist_parser.py` → `app/data/vault_hknat.enc`）：
