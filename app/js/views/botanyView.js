@@ -1,30 +1,53 @@
 /**
- * View 7: Botany Course — "Botany for Gardeners" (Brian Capon, Revised Ed., Timber Press)
- * Vault-gated dedicated learning tab (#/botany).
- * Pure faithful original English chapters/sections + instant botanical dictionary word lookup
- * + personal reading progress tracking + random unread micro-lesson + Book Glossary (384 terms).
+ * View 7: Botany Course & Historical Archive (#/botany)
+ * Vault-gated dedicated learning & archive tab:
+ *   1. 📖 課程章節 — "Botany for Gardeners" (Brian Capon, Revised Ed., Timber Press)
+ *   2. 📚 Book Glossary — Original 384 botanical terms
+ *   3. 📜 HK Naturalist (443) — "The Hong Kong Naturalist" (1930–1941, 36 Issues, 443 Articles)
+ *      with full-text search, 6-topic filter, and bidirectional links to HK Flora Family/Genus/Species!
  */
 import {
   esc,
   getBotanyCourse,
+  getHkNaturalist,
   isBotanyRead,
   saveLocal,
   showToast,
   state,
+  taxonDisplayZh,
   toggleBotanyRead,
 } from '../store.js';
+import { taxonUrl } from '../router.js';
 import { openDictModal } from '../dictModal.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
+export const HKNAT_TOPIC_META = {
+  botany: { label: '🌿 植物 Botany', short: '🌿 植物', badge: 'badge-native' },
+  birds: { label: '🐦 鳥類 Birds', short: '🐦 鳥類', badge: 'badge-hk' },
+  fishes: { label: '🐟 魚類與海洋', short: '🐟 魚類／海洋', badge: 'badge-both' },
+  insects: { label: '🦋 昆蟲 Insects', short: '🦋 昆蟲', badge: 'badge-sz' },
+  herps_mammals: { label: '🐍 爬行與哺乳', short: '🐍 爬行／哺乳', badge: 'badge-exotic' },
+  general: { label: '🪨 綜合／地質／氣候', short: '🪨 綜合／書評', badge: 'badge-sz' },
+};
+
 const ui = {
-  subTab: 'chapters', // 'chapters' | 'glossary'
+  subTab: 'chapters', // 'chapters' | 'glossary' | 'hknat'
   activeSecId: '',    // '' = Course Overview, non-empty = Reading view
   query: '',
   glossQuery: '',
   glossLetter: '',
   glossLimit: 60,
   expandedParts: null,
+  // HK Naturalist sub-tab state
+  activeArtId: '',
+  hknatQuery: '',
+  hknatTopic: 'all',
+  hknatVol: 'all',
+  hknatLinkedOnly: false,
+  hknatLimit: 60,
+  hknatExpandedIssues: null,
+  hknatShowAllTaxa: false,
 };
 
 function extractWordAtEvent(ev) {
@@ -62,14 +85,68 @@ function renderMobileLearnSwitch() {
     </div>`;
 }
 
+function renderSubTabs(activeTab, totalSec, glossCount) {
+  const hknatCount = state.hkNaturalist?.stats?.articles || state.vaultStats?.hkNatArticles || 443;
+  return `
+    <div class="segmented" id="botany-sub-tabs">
+      <button type="button" data-btab="chapters" class="${activeTab === 'chapters' ? 'active' : ''}">📖 課程章節 (${totalSec})</button>
+      <button type="button" data-btab="glossary" class="${activeTab === 'glossary' ? 'active' : ''}">📚 Book Glossary (${glossCount})</button>
+      <button type="button" data-btab="hknat" class="${activeTab === 'hknat' ? 'active' : ''}">📜 HK Naturalist (${hknatCount})</button>
+    </div>`;
+}
+
+function bindSubTabSwitch(root) {
+  root.querySelector('#botany-sub-tabs')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-btab]');
+    if (!b) return;
+    const next = b.dataset.btab;
+    ui.subTab = next;
+    if (next !== 'hknat') ui.activeArtId = '';
+    if (next !== 'chapters') ui.activeSecId = '';
+    const targetHash = next === 'chapters' ? '#/botany' : `#/botany?tab=${next}`;
+    if (location.hash !== targetHash) {
+      history.replaceState(null, '', targetHash);
+    }
+    renderBotanyView(root);
+  });
+}
+
 export async function renderBotanyView(root, params) {
   if (params?.get('tab')) {
     const t = params.get('tab');
-    if (t === 'chapters' || t === 'glossary') ui.subTab = t;
+    if (t === 'chapters' || t === 'glossary' || t === 'hknat') ui.subTab = t;
+  }
+  if (params?.has('art')) {
+    ui.activeArtId = params.get('art') || '';
+    if (ui.activeArtId) {
+      ui.subTab = 'hknat';
+      ui.hknatShowAllTaxa = false;
+    }
+  } else if (params?.get('tab') === 'hknat') {
+    ui.activeArtId = '';
   }
   if (params?.has('sec')) {
     ui.activeSecId = params.get('sec') || '';
     if (ui.activeSecId) ui.subTab = 'chapters';
+  }
+
+  // Sub-tab 3: The Hong Kong Naturalist (1930–1941, 36 Issues / 443 Articles)
+  if (ui.subTab === 'hknat') {
+    if (!state.hkNaturalist) {
+      root.innerHTML = `<div class="loading-screen"><div class="spinner"></div><p>載入《The Hong Kong Naturalist》(1930–1941) 36 期全文文獻庫…</p></div>`;
+    }
+    const archive = await getHkNaturalist();
+    if (!archive) {
+      root.innerHTML = `<div class="empty-state">暫未能載入《The Hong Kong Naturalist》文獻庫，請確認已解鎖並更新離線資料包。</div>`;
+      return;
+    }
+    if (ui.activeArtId && archive._artById.has(ui.activeArtId)) {
+      renderHkNatArticleReader(root, archive, archive._artById.get(ui.activeArtId));
+      return;
+    }
+    ui.activeArtId = '';
+    renderHkNatArchive(root, archive);
+    return;
   }
 
   if (!state.botanyCourse) {
@@ -94,6 +171,9 @@ export async function renderBotanyView(root, params) {
   renderCourseOverview(root, course);
 }
 
+// ============================================================================
+// Sub-tab 1 & 2: Botany for Gardeners (Brian Capon)
+// ============================================================================
 function renderCourseOverview(root, course) {
   if (!ui.expandedParts) {
     const defPart = course.parts?.[1]?.id || course.parts?.[0]?.id;
@@ -193,12 +273,9 @@ function renderCourseOverview(root, course) {
     <div class="page-hero">
       <div>
         <h1>🌱 植物課堂 · <em>Botany for Gardeners</em></h1>
-        <p>Brian Capon 原著（Revised Edition, Timber Press）原汁原味英文植物學入門：全書 <strong>${course.stats?.parts || 6} 大單元 · ${course.stats?.chapters || 12} 章 · ${totalSec} 節</strong> ＋ <strong>${glossCount} 條書尾詞表</strong>，閱讀時雙擊或單點生字即時查離線植物詞典！</p>
+        <p>Brian Capon 原著（Revised Edition, Timber Press）原汁原味英文植物學入門：全書 <strong>${course.stats?.parts || 6} 大單元 · ${course.stats?.chapters || 12} 章 · ${totalSec} 節</strong> ＋ <strong>${glossCount} 條書尾詞表</strong>，並收錄《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 歷史全文庫！</p>
       </div>
-      <div class="segmented" id="botany-sub-tabs">
-        <button type="button" data-btab="chapters" class="active">📖 課程章節 (${totalSec})</button>
-        <button type="button" data-btab="glossary">📚 Book Glossary (${glossCount})</button>
-      </div>
+      ${renderSubTabs('chapters', totalSec, glossCount)}
     </div>
 
     <div class="card" style="margin-bottom:14px; padding:13px 15px;">
@@ -223,12 +300,7 @@ function renderCourseOverview(root, course) {
     ${bodyHtml}
   `;
 
-  root.querySelector('#botany-sub-tabs')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-btab]');
-    if (!b) return;
-    ui.subTab = b.dataset.btab;
-    renderBotanyView(root);
-  });
+  bindSubTabSwitch(root);
 
   root.querySelector('#btn-botany-random')?.addEventListener('click', () => {
     const unread = flat.filter((s) => !isBotanyRead(s.id));
@@ -379,23 +451,25 @@ function renderSectionReader(root, course, sec) {
     });
   });
 
-  const proseBox = root.querySelector('#botany-prose-box');
-  if (proseBox) {
-    proseBox.addEventListener('dblclick', (ev) => {
+  bindProseDictLookup(root.querySelector('#botany-prose-box'), tapDict);
+}
+
+function bindProseDictLookup(proseBox, tapDict) {
+  if (!proseBox) return;
+  proseBox.addEventListener('dblclick', (ev) => {
+    if (ev.target.closest('a, button')) return;
+    const w = extractWordAtEvent(ev);
+    if (w) openDictModal(w, { mode: 'en' });
+  });
+  if (tapDict) {
+    proseBox.addEventListener('click', (ev) => {
       if (ev.target.closest('a, button')) return;
       const w = extractWordAtEvent(ev);
-      if (w) openDictModal(w, { mode: 'en' });
+      if (w) {
+        ev.stopPropagation();
+        openDictModal(w, { mode: 'en' });
+      }
     });
-    if (tapDict) {
-      proseBox.addEventListener('click', (ev) => {
-        if (ev.target.closest('a, button')) return;
-        const w = extractWordAtEvent(ev);
-        if (w) {
-          ev.stopPropagation();
-          openDictModal(w, { mode: 'en' });
-        }
-      });
-    }
   }
 }
 
@@ -420,10 +494,7 @@ function renderBotanyGlossary(root, course) {
         <h1>📚 <em>Botany for Gardeners</em> · Book Glossary</h1>
         <p>原書附錄 <strong>${all.length}</strong> 條簡明植物學術語定義（由 <code>abscisic acid</code> 至 <code>zygote</code>），點擊詞頭可即時延伸查閱完整 Kew × CSIRO 英文植物詞典！</p>
       </div>
-      <div class="segmented" id="botany-sub-tabs">
-        <button type="button" data-btab="chapters">📖 課程章節 (${totalSec})</button>
-        <button type="button" data-btab="glossary" class="active">📚 Book Glossary (${all.length})</button>
-      </div>
+      ${renderSubTabs('glossary', totalSec, all.length)}
     </div>
 
     <div class="browse-controls card" style="margin-bottom:12px;">
@@ -460,12 +531,7 @@ function renderBotanyGlossary(root, course) {
     </div>
   `;
 
-  root.querySelector('#botany-sub-tabs')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-btab]');
-    if (!b) return;
-    ui.subTab = b.dataset.btab;
-    renderBotanyView(root);
-  });
+  bindSubTabSwitch(root);
 
   const inp = root.querySelector('#bg-search');
   let tmr = null;
@@ -508,4 +574,466 @@ function renderBotanyGlossary(root, course) {
   root.querySelectorAll('[data-en-lookup]').forEach((b) => {
     b.addEventListener('click', () => openDictModal(b.dataset.enLookup, { mode: 'en' }));
   });
+}
+
+// ============================================================================
+// Sub-tab 3: The Hong Kong Naturalist (1930–1941, 36 Issues / 443 Articles)
+// ============================================================================
+function _buildSnippet(text, qLow) {
+  if (!text) return '';
+  if (!qLow) return text.slice(0, 175).replace(/\s+/g, ' ').trim() + (text.length > 175 ? '…' : '');
+  const idx = text.toLowerCase().indexOf(qLow);
+  if (idx < 0) return text.slice(0, 175).replace(/\s+/g, ' ').trim() + (text.length > 175 ? '…' : '');
+  const s = Math.max(0, idx - 65);
+  const e = Math.min(text.length, idx + qLow.length + 135);
+  return (s > 0 ? '…' : '') + text.slice(s, e).replace(/\s+/g, ' ').trim() + (e < text.length ? '…' : '');
+}
+
+function renderHkNatArchive(root, archive) {
+  const totalSec = state.botanyCourse?._flatSections?.length || state.vaultStats?.botanySections || 90;
+  const glossCount = state.botanyCourse?.glossary?.length || state.vaultStats?.botanyGlossary || 384;
+  const st = archive.stats || {};
+  const issues = archive.issues || [];
+  const allArts = archive.articles || [];
+  const topics = st.topics || {};
+
+  if (!ui.hknatExpandedIssues) {
+    ui.hknatExpandedIssues = new Set(issues.length ? [issues[0].id] : []);
+  }
+
+  const qRaw = (ui.hknatQuery || '').trim();
+  const qLow = qRaw.toLowerCase();
+  const volFilter = ui.hknatVol;
+  const topicFilter = ui.hknatTopic;
+  const linkedOnly = ui.hknatLinkedOnly;
+
+  const isFiltering = Boolean(qLow || topicFilter !== 'all' || volFilter !== 'all' || linkedOnly);
+
+  // Build Volume options (Vol 1..10 + Supplements)
+  const volGroups = [];
+  const seenVol = new Set();
+  for (const iss of issues) {
+    const vk = iss.sup ? 'sup' : `v${iss.vol}`;
+    if (!seenVol.has(vk)) {
+      seenVol.add(vk);
+      volGroups.push({
+        key: vk,
+        label: iss.sup ? 'Supplements 1–6 (1932–1938)' : `Vol. ${iss.vol} (${iss.yr})`,
+      });
+    }
+  }
+
+  let bodyHtml = '';
+
+  if (isFiltering) {
+    const terms = qLow ? qLow.split(/\s+/).filter(Boolean) : [];
+    const hits = allArts.filter((a) => {
+      if (topicFilter !== 'all' && a.tp !== topicFilter) return false;
+      if (linkedOnly && a._taxaCount === 0) return false;
+      if (volFilter !== 'all') {
+        const iss = issues[a.ii];
+        const vk = iss?.sup ? 'sup' : `v${iss?.vol}`;
+        if (vk !== volFilter) return false;
+      }
+      if (terms.length) {
+        return terms.every((tm) => a._qTitle.includes(tm) || a._qText.includes(tm));
+      }
+      return true;
+    });
+
+    // When searching, rank title matches above body-only matches
+    if (qLow) {
+      hits.sort((a, b) => {
+        const at = a._qTitle.includes(qLow) ? 1 : 0;
+        const bt = b._qTitle.includes(qLow) ? 1 : 0;
+        if (bt !== at) return bt - at;
+        return a._idx - b._idx;
+      });
+    }
+
+    const shown = hits.slice(0, ui.hknatLimit);
+    bodyHtml = `
+      <div class="stats-strip" style="margin-bottom:10px;">
+        <span>符合條件共 <strong>${hits.length}</strong> 篇歷史文章${qRaw ? `（搜尋「<strong>${esc(qRaw)}</strong>」）` : ''}</span>
+        ${isFiltering ? `<button type="button" id="hknat-reset-filters" class="btn btn-sm btn-soft" style="min-height:24px; padding:1px 10px; font-size:0.76rem;">重設篩選</button>` : ''}
+      </div>
+      ${!shown.length
+        ? `<div class="empty-state">找不到符合條件的《The Hong Kong Naturalist》文章，請嘗試其他英文關鍵字（如 <code>Orchid</code>、<code>Rhododendron</code>、<code>Ficus</code>、<code>Fern</code>、<code>Ma On Shan</code>）。</div>`
+        : `<div style="display:grid; gap:9px;">
+            ${shown.map((a) => {
+              const tm = HKNAT_TOPIC_META[a.tp] || HKNAT_TOPIC_META.general;
+              const snip = _buildSnippet(a.tx, terms[0] || '');
+              return `
+                <article class="card hknat-hit-card" data-open-art="${esc(a.id)}" style="cursor:pointer; padding:12px 14px;">
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+                    <div style="flex:1; min-width:220px;">
+                      <strong style="color:var(--primary); font-size:0.96rem;">${esc(a.t)}</strong>
+                      <div class="pill-bar" style="gap:5px; margin-top:5px;">
+                        <span class="badge badge-hk">${esc(a._issueLabel)} · ${esc(a._issueDate)}</span>
+                        <span class="badge ${tm.badge}">${esc(tm.short)}</span>
+                        <span class="badge badge-sz">${a.p} pp. · ${a.wc.toLocaleString()} words</span>
+                        ${a._taxaCount > 0 ? `<span class="badge badge-fern">🌿 連結 ${a._taxaCount} 個香港植物</span>` : ''}
+                      </div>
+                    </div>
+                    <span class="btn btn-sm btn-soft" style="pointer-events:none; min-height:26px; font-size:0.76rem;">閱讀全文 →</span>
+                  </div>
+                  ${snip ? `<p style="margin:7px 0 0; font-size:0.83rem; color:var(--ink-2); line-height:1.55;">${esc(snip)}</p>` : ''}
+                </article>`;
+            }).join('')}
+            ${hits.length > shown.length ? `
+              <div class="load-more-wrap">
+                <button type="button" id="hknat-load-more" class="btn btn-soft">載入更多（剩餘 ${hits.length - shown.length} 篇）</button>
+              </div>` : ''}
+          </div>`}
+    `;
+  } else {
+    // Full 36-issue chronological archive browser
+    bodyHtml = `
+      <div class="stats-strip" style="margin-bottom:10px;">
+        <span>依出版時序收錄全部 <strong>${issues.length} 期</strong>（1930–1941，含 4 期特刊 Supplement）· 共 <strong>${allArts.length} 篇</strong>全文 · <strong>${(st.pages || 3240).toLocaleString()} 頁</strong></span>
+        <div class="pill-bar" style="gap:6px;">
+          <button type="button" id="hknat-expand-all" class="btn btn-sm btn-soft" style="min-height:24px; padding:1px 9px; font-size:0.76rem;">展開全部期號</button>
+          <button type="button" id="hknat-collapse-all" class="btn btn-sm btn-soft" style="min-height:24px; padding:1px 9px; font-size:0.76rem;">全部收合</button>
+        </div>
+      </div>
+      <div style="display:grid; gap:11px;">
+        ${issues.map((iss) => {
+          const isOpen = ui.hknatExpandedIssues.has(iss.id);
+          const issArts = (iss.arts || []).map((aid) => archive._artById.get(aid)).filter(Boolean);
+          const botCnt = issArts.filter((a) => a.tp === 'botany').length;
+          const linkedCnt = issArts.filter((a) => a._taxaCount > 0).length;
+          return `
+            <details class="card hknat-issue-card" data-issue-id="${esc(iss.id)}" ${isOpen ? 'open' : ''}>
+              <summary class="botany-part-summary">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <strong style="font-size:0.98rem; color:var(--primary);">${iss.sup ? '📕 ' : '📜 '}${esc(iss.lb)}</strong>
+                  <span class="badge badge-sz">${esc(iss.dt)}</span>
+                  <span class="badge badge-hk">${issArts.length} 篇</span>
+                  ${botCnt > 0 ? `<span class="badge badge-native">🌿 ${botCnt} 篇植物</span>` : ''}
+                </div>
+                ${linkedCnt > 0 ? `<span style="font-size:0.76rem; color:var(--ink-3);">${linkedCnt} 篇連結香港植物</span>` : ''}
+              </summary>
+              <div class="hknat-art-list">
+                ${issArts.map((a) => {
+                  const tm = HKNAT_TOPIC_META[a.tp] || HKNAT_TOPIC_META.general;
+                  return `
+                    <button type="button" class="hknat-art-row" data-open-art="${esc(a.id)}">
+                      <span class="hknat-art-num">${a.num < 999 ? `${a.num}.` : '·'}</span>
+                      <span class="hknat-art-title">${esc(a.t)}</span>
+                      <span class="hknat-art-badges">
+                        <span class="badge ${tm.badge}">${esc(tm.short)}</span>
+                        ${a._taxaCount > 0 ? `<span class="badge badge-fern" title="本文提及 ${a._taxaCount} 個香港植物科／屬／種">🌿 ${a._taxaCount}</span>` : ''}
+                        <span class="hknat-art-meta">${a.p}p</span>
+                      </span>
+                    </button>`;
+                }).join('')}
+              </div>
+            </details>`;
+        }).join('')}
+      </div>`;
+  }
+
+  root.innerHTML = `
+    ${renderMobileLearnSwitch()}
+    <div class="page-hero">
+      <div>
+        <h1>📜 香港自然學家 · <em>The Hong Kong Naturalist</em> (1930–1941)</h1>
+        <p>G. A. C. Herklots &amp; A. H. Crook 主編之戰前香港自然史權威季刊：完整收錄 <strong>${st.issues || 36} 期 · ${st.articles || 443} 篇全文（${(st.words || 0).toLocaleString()} 字）</strong>，自動雙向連結 <strong>${st.linkedTaxaTotal || 693} 個香港植物科／屬／種</strong>（${(st.totalBacklinks || 1303).toLocaleString()} 條文獻索引）！</p>
+      </div>
+      ${renderSubTabs('hknat', totalSec, glossCount)}
+    </div>
+
+    <div class="card browse-controls" style="margin-bottom:12px;">
+      <div class="search-box">
+        <input id="hknat-search" class="search-input" type="search" value="${esc(ui.hknatQuery)}"
+          placeholder="全文搜尋 443 篇歷史期刊（支援植物學名、香港地名、作者）… 如：Orchidaceae, Rhododendron, Ma On Shan, Herklots, Ficus" autocomplete="off" />
+        ${ui.hknatQuery ? `<button type="button" id="hknat-search-clear" class="search-clear">×</button>` : ''}
+      </div>
+
+      <div class="pill-bar" id="hknat-topic-bar" style="gap:6px; margin-top:10px;">
+        <button type="button" class="chip ${topicFilter === 'all' ? 'active' : ''}" data-htopic="all">全部 (${allArts.length})</button>
+        ${Object.entries(HKNAT_TOPIC_META).map(([k, meta]) => `
+          <button type="button" class="chip ${topicFilter === k ? 'active' : ''}" data-htopic="${k}">${esc(meta.label)} (${topics[k] || 0})</button>`).join('')}
+      </div>
+
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-top:10px;">
+        <div class="pill-bar" style="gap:8px;">
+          <label style="font-size:0.82rem; color:var(--ink-2); display:inline-flex; align-items:center; gap:6px;">
+            卷期篩選：
+            <select id="hknat-vol-sel" style="min-height:30px; padding:2px 8px; border-radius:8px; border:1px solid var(--border); background:var(--surface); color:var(--ink); font-size:0.82rem;">
+              <option value="all" ${volFilter === 'all' ? 'selected' : ''}>全部 36 期（1930–1941）</option>
+              ${volGroups.map((vg) => `<option value="${esc(vg.key)}" ${volFilter === vg.key ? 'selected' : ''}>${esc(vg.label)}</option>`).join('')}
+            </select>
+          </label>
+          <button type="button" id="hknat-linked-toggle" class="chip ${linkedOnly ? 'active' : ''}">🌿 只看連結香港植物</button>
+        </div>
+        <span style="font-size:0.76rem; color:var(--ink-3);">註：全文文字來自香港大學圖書館數碼典藏（純文字離線可搜，不含高容量掃描圖版）</span>
+      </div>
+    </div>
+
+    ${bodyHtml}
+  `;
+
+  bindSubTabSwitch(root);
+
+  const inp = root.querySelector('#hknat-search');
+  let tmr = null;
+  inp?.addEventListener('input', (e) => {
+    ui.hknatQuery = e.target.value;
+    ui.hknatLimit = 60;
+    clearTimeout(tmr);
+    tmr = setTimeout(() => {
+      const pos = inp.selectionStart;
+      renderHkNatArchive(root, archive);
+      const nextInp = root.querySelector('#hknat-search');
+      if (nextInp) {
+        nextInp.focus();
+        try { nextInp.setSelectionRange(pos, pos); } catch (_) {}
+      }
+    }, 180);
+  });
+
+  root.querySelector('#hknat-search-clear')?.addEventListener('click', () => {
+    ui.hknatQuery = '';
+    ui.hknatLimit = 60;
+    renderHkNatArchive(root, archive);
+    root.querySelector('#hknat-search')?.focus();
+  });
+
+  root.querySelector('#hknat-topic-bar')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-htopic]');
+    if (!b) return;
+    ui.hknatTopic = b.dataset.htopic;
+    ui.hknatLimit = 60;
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelector('#hknat-vol-sel')?.addEventListener('change', (e) => {
+    ui.hknatVol = e.target.value;
+    ui.hknatLimit = 60;
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelector('#hknat-linked-toggle')?.addEventListener('click', () => {
+    ui.hknatLinkedOnly = !ui.hknatLinkedOnly;
+    ui.hknatLimit = 60;
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelector('#hknat-reset-filters')?.addEventListener('click', () => {
+    ui.hknatQuery = '';
+    ui.hknatTopic = 'all';
+    ui.hknatVol = 'all';
+    ui.hknatLinkedOnly = false;
+    ui.hknatLimit = 60;
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelector('#hknat-expand-all')?.addEventListener('click', () => {
+    ui.hknatExpandedIssues = new Set(issues.map((i) => i.id));
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelector('#hknat-collapse-all')?.addEventListener('click', () => {
+    ui.hknatExpandedIssues = new Set();
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelectorAll('details[data-issue-id]').forEach((det) => {
+    det.addEventListener('toggle', () => {
+      if (det.open) ui.hknatExpandedIssues.add(det.dataset.issueId);
+      else ui.hknatExpandedIssues.delete(det.dataset.issueId);
+    });
+  });
+
+  root.querySelector('#hknat-load-more')?.addEventListener('click', () => {
+    ui.hknatLimit += 80;
+    renderHkNatArchive(root, archive);
+  });
+
+  root.querySelectorAll('[data-open-art]').forEach((el) => {
+    el.addEventListener('click', () => {
+      ui.activeArtId = el.dataset.openArt;
+      ui.hknatShowAllTaxa = false;
+      history.replaceState(null, '', `#/botany?tab=hknat&art=${encodeURIComponent(ui.activeArtId)}`);
+      renderBotanyView(root);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+  });
+}
+
+function _resolveTaxonChip(rank, id) {
+  const obj = rank === 'family' ? state.famById.get(id)
+    : (rank === 'genus' ? state.genById.get(id) : state.spById.get(id));
+  if (!obj) return null;
+  const zh = taxonDisplayZh(obj);
+  const sci = obj.sShort || obj.sci || '';
+  return { rank, id, zh, sci, url: taxonUrl(rank, id) };
+}
+
+function _linkifyParagraphsWithTaxa(paras, linkedChips) {
+  // Build map of Latin names to linkify (first occurrence per taxon across the article, longest-first!)
+  const targets = [];
+  const seenName = new Set();
+  for (const c of linkedChips) {
+    const clean = (c.sci || '').trim();
+    if (!clean || clean.length < 4) continue;
+    const low = clean.toLowerCase();
+    if (seenName.has(low)) continue;
+    seenName.add(low);
+    targets.push({ name: clean, low, chip: c });
+  }
+  if (!targets.length) {
+    return paras.map((p) => `<p>${esc(p)}</p>`).join('');
+  }
+  targets.sort((a, b) => b.name.length - a.name.length);
+  const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`\\b(${targets.map((t) => escRe(t.name)).join('|')})\\b`, 'gi');
+  const byLow = new Map(targets.map((t) => [t.low, t.chip]));
+  const linkedOnce = new Set();
+
+  return paras.map((p) => {
+    let out = '';
+    let lastIdx = 0;
+    pattern.lastIndex = 0;
+    let m;
+    while ((m = pattern.exec(p)) !== null) {
+      const matchedText = m[0];
+      const low = matchedText.toLowerCase();
+      const chip = byLow.get(low);
+      if (!chip || linkedOnce.has(chip.id)) continue;
+      // For single-word genus, require capitalized match in prose
+      if (chip.rank === 'genus' && matchedText[0] !== matchedText[0].toUpperCase()) continue;
+      linkedOnce.add(chip.id);
+      out += esc(p.slice(lastIdx, m.index));
+      const tip = chip.zh ? `${chip.zh} (${chip.sci}) — 點擊查看香港植物詳情` : `${chip.sci} — 點擊查看香港植物詳情`;
+      out += `<a href="${chip.url}" class="hknat-inline-link" title="${esc(tip)}">${esc(matchedText)}</a>`;
+      lastIdx = m.index + matchedText.length;
+    }
+    out += esc(p.slice(lastIdx));
+    return `<p>${out}</p>`;
+  }).join('');
+}
+
+function renderHkNatArticleReader(root, archive, art) {
+  const tm = HKNAT_TOPIC_META[art.tp] || HKNAT_TOPIC_META.general;
+  const prevArt = art._prevInIssue ? archive._artById.get(art._prevInIssue) : null;
+  const nextArt = art._nextInIssue ? archive._artById.get(art._nextInIssue) : null;
+  const tapDict = !!state.prefs.tapDict;
+
+  const spChips = (art.s || []).map((id) => _resolveTaxonChip('species', id)).filter(Boolean);
+  const genChips = (art.g || []).map((id) => _resolveTaxonChip('genus', id)).filter(Boolean);
+  const famChips = (art.f || []).map((id) => _resolveTaxonChip('family', id)).filter(Boolean);
+  const allChips = [...spChips, ...genChips, ...famChips];
+
+  const MAX_DEFAULT_CHIPS = 18;
+  const visibleChips = ui.hknatShowAllTaxa ? allChips : allChips.slice(0, MAX_DEFAULT_CHIPS);
+
+  const paras = String(art.tx || '')
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const proseHtml = _linkifyParagraphsWithTaxa(paras, allChips);
+
+  root.innerHTML = `
+    ${renderMobileLearnSwitch()}
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+      <button type="button" id="btn-hknat-back" class="btn btn-sm btn-soft">← 返回期刊目錄</button>
+      <div class="pill-bar" style="gap:6px;">
+        <button type="button" id="btn-hknat-tapdict" class="btn btn-sm ${tapDict ? 'btn-primary' : 'btn-soft'}" title="開啟後單點任何英文字即開植物詞典（平時雙擊亦可）">📖 點詞查字典${tapDict ? '：開' : ''}</button>
+      </div>
+    </div>
+
+    <article class="card botany-reader">
+      <header class="botany-reader-head">
+        <div class="botany-reader-crumb">
+          <span>The Hong Kong Naturalist</span>
+          <span>›</span>
+          <span>${esc(art._issueLabel)} (${esc(art._issueDate)})</span>
+        </div>
+        <h1 class="botany-reader-title">${esc(art.t)}</h1>
+        <div class="pill-bar" style="gap:6px; margin-top:6px;">
+          <span class="badge ${tm.badge}">${esc(tm.label)}</span>
+          <span class="badge badge-hk">${esc(art._issueLabel)} · ${esc(art._issueDate)}</span>
+          <span class="badge badge-sz">${art.p} pages · ${art.wc.toLocaleString()} words</span>
+          ${allChips.length ? `<span class="badge badge-fern">🌿 連結 ${allChips.length} 個香港植物</span>` : ''}
+        </div>
+        <div style="font-size:0.77rem; color:var(--ink-3); margin-top:7px;">
+          💡 閱讀貼士：綠色虛線底線的拉丁學名可直接點擊跳轉至本 App 對應植物詳情頁；雙擊任何其他英文詞彙（或開啟上方「📖 點詞查字典」）即可查離線植物詞典！
+        </div>
+      </header>
+
+      ${allChips.length ? `
+        <section class="hknat-taxa-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+            <strong style="color:var(--primary); font-size:0.88rem;">🌿 本文提及之香港植物（${spChips.length ? `${spChips.length} 種` : ''}${spChips.length && genChips.length ? ' · ' : ''}${genChips.length ? `${genChips.length} 屬` : ''}${(spChips.length || genChips.length) && famChips.length ? ' · ' : ''}${famChips.length ? `${famChips.length} 科` : ''}）</strong>
+            <span style="font-size:0.74rem; color:var(--ink-3);">點擊直達本 App 雙語植物詳情頁</span>
+          </div>
+          <div class="pill-bar" style="gap:6px;">
+            ${visibleChips.map((c) => {
+              const rkTag = c.rank === 'family' ? '科' : (c.rank === 'genus' ? '屬' : '種');
+              const cls = c.rank === 'species' ? 'badge-native' : (c.rank === 'genus' ? 'badge-hk' : 'badge-both');
+              return `<a href="${c.url}" class="badge ${cls} hknat-taxon-chip" title="跳轉至 ${esc(c.zh || c.sci)} 詳情頁">
+                <span style="opacity:0.72; font-size:0.7rem;">[${rkTag}]</span>
+                ${c.zh ? `<strong>${esc(c.zh)}</strong> ` : ''}<em class="sci-name">${esc(c.sci)}</em>
+              </a>`;
+            }).join('')}
+            ${allChips.length > MAX_DEFAULT_CHIPS ? `
+              <button type="button" id="btn-hknat-toggle-taxa" class="btn btn-sm btn-soft" style="min-height:24px; padding:1px 10px; font-size:0.75rem;">
+                ${ui.hknatShowAllTaxa ? '收合部分植物標籤' : `展開全部 ${allChips.length} 個香港植物`}
+              </button>` : ''}
+          </div>
+        </section>` : ''}
+
+      <div class="botany-prose ${tapDict ? 'tap-dict-active' : ''}" id="hknat-prose-box">
+        ${proseHtml || `<p style="color:var(--ink-3);">（此篇無可抽取文字內容）</p>`}
+      </div>
+
+      <footer class="botany-reader-foot">
+        <div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:12px;">
+          Source: <em>The Hong Kong Naturalist</em>, ${esc(art._issueLabel)} (${esc(art._issueDate)}), Article #${art.num} (${art.p} pp.). Historical OCR text archived from HKU Libraries.
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          ${prevArt
+            ? `<button type="button" class="btn btn-sm" data-nav-art="${esc(prevArt.id)}">← 上一篇：${esc(prevArt.t.slice(0, 38))}${prevArt.t.length > 38 ? '…' : ''}</button>`
+            : `<span></span>`}
+          ${nextArt
+            ? `<button type="button" class="btn btn-sm btn-primary" data-nav-art="${esc(nextArt.id)}">下一篇：${esc(nextArt.t.slice(0, 38))}${nextArt.t.length > 38 ? '…' : ''} →</button>`
+            : ''}
+        </div>
+      </footer>
+    </article>
+  `;
+
+  root.querySelector('#btn-hknat-back')?.addEventListener('click', () => {
+    ui.activeArtId = '';
+    history.replaceState(null, '', '#/botany?tab=hknat');
+    renderBotanyView(root);
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  });
+
+  root.querySelector('#btn-hknat-tapdict')?.addEventListener('click', () => {
+    state.prefs.tapDict = !state.prefs.tapDict;
+    saveLocal();
+    showToast(state.prefs.tapDict ? '📖 已開啟單點查詞：點按任何英文字即查植物詞典！' : '已關閉單點查詞（仍可雙擊查詞）', 2000);
+    renderHkNatArticleReader(root, archive, art);
+  });
+
+  root.querySelector('#btn-hknat-toggle-taxa')?.addEventListener('click', () => {
+    ui.hknatShowAllTaxa = !ui.hknatShowAllTaxa;
+    renderHkNatArticleReader(root, archive, art);
+  });
+
+  root.querySelectorAll('[data-nav-art]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.activeArtId = b.dataset.navArt;
+      ui.hknatShowAllTaxa = false;
+      history.replaceState(null, '', `#/botany?tab=hknat&art=${encodeURIComponent(ui.activeArtId)}`);
+      renderBotanyView(root);
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+  });
+
+  bindProseDictLookup(root.querySelector('#hknat-prose-box'), tapDict);
 }

@@ -58,6 +58,7 @@ from botany_course_parser import parse_botany_course  # noqa: E402
 from hk_fun_plants_ocr_parser import parse_hk_fun_plants  # noqa: E402
 from hk_poison_plants_parser import parse_hk_poison_plants  # noqa: E402
 from hk_herbs_ocr_parser import parse_hk_herbs  # noqa: E402
+from hk_naturalist_parser import parse_hk_naturalist  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3417,6 +3418,24 @@ def main() -> None:
         f"{bc_st['sections']} sections ({bc_st['words']:,} words) + {bc_st['glossaryTerms']} glossary terms in {bc_st['parseSeconds']}s"
     )
 
+    # Parse 《The Hong Kong Naturalist》(1930–1941, 36 issues / 443 articles) -> dedicated encrypted vault_hknat.enc!
+    hknat_fams_all = list(families_detail_out.values())
+    hknat_gens_all = list(genera_detail_out.values())
+    hknat_sps_all: list[dict[str, Any]] = []
+    for ch in species_chunks:
+        hknat_sps_all.extend(ch.values())
+    hknat_sps_all.extend(hktree_new_sp_detail.values())
+    hknat_sps_all.extend(hk_poison_payload["newSpeciesDetail"].values())
+    hknat_sps_all.extend(hk_herbs_payload["newSpeciesDetail"].values())
+    hknat_data = parse_hk_naturalist(hknat_fams_all, hknat_gens_all, hknat_sps_all, REF_DIR / "The Hong Kong Naturalist")
+    hkn_st = hknat_data["stats"]
+    print(
+        f"      The Hong Kong Naturalist (1930–1941): {hkn_st['issues']} issues, {hkn_st['articles']} articles "
+        f"({hkn_st['botanyArticles']} botany, {hkn_st['pages']:,} pp., {hkn_st['words']:,} words) | "
+        f"Linked HK taxa: {hkn_st['linkedFamilies']}F / {hkn_st['linkedGenera']}G / {hkn_st['linkedSpecies']}S "
+        f"({hkn_st['totalBacklinks']:,} backlinks)"
+    )
+
     hk_sps_all = [s for s in species_list if s["isHK"]]
     vault_kfbg_payload = {
         "version": "1.1",
@@ -3466,6 +3485,12 @@ def main() -> None:
             "hkPoisonTrlCases": hk_poison_payload["stats"]["trlCases"],
             "hkHerbsTotal": hk_herbs_payload["stats"]["uniqueSpecies"],
             "hkHerbsVols": hk_herbs_payload["stats"]["volumes"],
+            "hkNatIssues": hkn_st["issues"],
+            "hkNatArticles": hkn_st["articles"],
+            "hkNatBotanyArticles": hkn_st["botanyArticles"],
+            "hkNatLinkedTaxa": hkn_st["linkedTaxaTotal"],
+            "hkNatTotalLinks": hkn_st["totalBacklinks"],
+            "hkNatWords": hkn_st["words"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3667,7 +3692,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.10.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.11.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3690,6 +3715,9 @@ def main() -> None:
     sizes["vault_botany.enc"] = encrypt_json_to_vault(
         botany_course_data, OUT_DIR / "vault_botany.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_hknat.enc"] = encrypt_json_to_vault(
+        hknat_data, OUT_DIR / "vault_hknat.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3702,7 +3730,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.10.0",
+        "appVersion": "3.11.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3738,6 +3766,7 @@ def main() -> None:
             "data/vault_cn_flora.enc",
             "data/vault_mabberley.enc",
             "data/vault_botany.enc",
+            "data/vault_hknat.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

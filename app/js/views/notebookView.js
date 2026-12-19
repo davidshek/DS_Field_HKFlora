@@ -643,7 +643,7 @@ export function openFieldNoteModal(initial = {}, onSaved = null) {
           await loadAndApplyKfbgVault();
           dlg.close();
           window.dispatchEvent(new CustomEvent('flora:vault-changed'));
-          showToast('🔓 已解鎖進階功能（KFBG 蕨類、香港樹木／有趣植物／有毒圖鑑／中草藥 1–8 冊、中國三書、Mabberley、聖經植物、植物課堂）！', 3400);
+          showToast('🔓 已解鎖進階功能（KFBG 蕨類、香港樹木／有趣植物／有毒圖鑑／中草藥 1–8 冊、中國三書、Mabberley、聖經植物、植物課堂、HK Naturalist 1930–1941）！', 3600);
           return;
         }
       }
@@ -1926,7 +1926,7 @@ function renderOfflineBackupTab(body, root) {
     } else {
       let cache = null;
       if (typeof caches !== 'undefined') {
-        try { cache = await caches.open('hk-flora-v17'); } catch (_) {}
+        try { cache = await caches.open('hk-flora-v18'); } catch (_) {}
       }
       let done = 0;
       for (const a of assets) {

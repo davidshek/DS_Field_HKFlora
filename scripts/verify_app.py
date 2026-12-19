@@ -56,8 +56,8 @@ def main() -> None:
     # 3. Start serve.py and HTTP-probe every single endpoint
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / "scripts" / "serve.py"), "--port", "18765", "--no-browser"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     try:
         time.sleep(1.2)

@@ -208,6 +208,7 @@ def main() -> None:
             "Dictionary of Bible Plants", "Botany for Gardeners", '"biblePlants"', "香港有趣植物", '"hkFun"',
             "Atlas of Poisonous Plants", "毒理學參考化驗室", '"hkPoison"', "S_POISON_", "Amanita farinosa",
             "香港中草藥", '"hkHerbs"', "S_HERB_",
+            "The Hong Kong Naturalist", '"hkNaturalist"', "vault_hknat.json",
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -262,6 +263,25 @@ def main() -> None:
     print(
         f"PASS: vault_botany.enc decrypted & verified! "
         f"({b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
+    )
+
+    # Verify v3.11.0 The Hong Kong Naturalist (1930-1941) Vault (vault_hknat.enc)
+    v_hkn = decrypt_vault_to_json(DATA_DIR / "vault_hknat.enc", pw)
+    hkn_st = v_hkn.get("stats", {})
+    assert hkn_st.get("issues") == 36, f"Expected 36 HK Naturalist issues, got {hkn_st}"
+    assert hkn_st.get("articles") == 443, f"Expected 443 HK Naturalist articles, got {hkn_st}"
+    assert hkn_st.get("emptyArticles") == 0, f"Found empty articles in vault_hknat.enc: {hkn_st}"
+    assert hkn_st.get("botanyArticles", 0) >= 85, f"Low botany articles count: {hkn_st}"
+    assert hkn_st.get("linkedFamilies", 0) >= 90, f"Low linked HK families: {hkn_st}"
+    assert hkn_st.get("linkedGenera", 0) >= 300, f"Low linked HK genera: {hkn_st}"
+    assert hkn_st.get("linkedSpecies", 0) >= 240, f"Low linked HK species: {hkn_st}"
+    assert len(v_hkn.get("taxonIndex", {}).get("f", {}).get("F_orchidaceae", [])) >= 15, "Low Orchidaceae backlinks!"
+    bad_hkn = sum(1 for a in v_hkn["articles"] if not a.get("tx") or "\ufffd" in a["tx"] or any(0xE000 <= ord(c) <= 0xF8FF for c in a["tx"]))
+    assert bad_hkn == 0, f"Found {bad_hkn} empty or garbled HK Naturalist articles!"
+    print(
+        f"PASS: vault_hknat.enc decrypted & verified! "
+        f"({hkn_st['issues']} issues, {hkn_st['articles']} articles, {hkn_st['botanyArticles']} botany, "
+        f"{hkn_st['linkedFamilies']}F/{hkn_st['linkedGenera']}G/{hkn_st['linkedSpecies']}S = {hkn_st['totalBacklinks']:,} backlinks, 0 empty/garbled)"
     )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)

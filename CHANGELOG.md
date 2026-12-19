@@ -5,6 +5,22 @@
 
 ---
 
+## v3.11.0 (2026-12-20) — Phase 14：《The Hong Kong Naturalist》（1930–1941，36 期 443 篇全文典藏）× 香港植物雙向連結
+### 新增與優化
+1. **《The Hong Kong Naturalist》（1930–1941，Vols. 1–10 ＋ Supplements 1, 2, 3, 6）全套 36 期 443 篇無損解析與雙向植物索引**（`scripts/hk_naturalist_parser.py` → `app/data/vault_hknat.enc`）：
+   - 唯讀掃描 `Reference/The Hong Kong Naturalist/` 全部 **36 個期號、443 篇 PDF（3,240 頁、1,176,491 字）**：其中 **441 篇**直接自原內嵌文字層重建段落排版，其餘 **2 篇**純掃描 PDF（共 11 頁）自動以本機 Windows WinRT `en-US` OCR 補齊並永久快取（`.gitignore` 忽略），達成 **0 空白篇、0 亂碼**。
+   - 自動歸納 6 大自然史主題（`🌿 植物 Botany` 96 篇、`🐦 鳥類 Birds` 119 篇、`🐟 魚類與海洋` 60 篇、`🦋 昆蟲` 30 篇、`🐍 爬行與哺乳` 13 篇、`🪨 綜合／地質／氣候` 125 篇），並以高精度詞界比對建立雙向香港植物索引，成功連結 **103 個香港科、325 個香港屬、265 個香港物種（共 1,303 條附上下文引文之歷史文獻關聯）**。
+   - 封裝為第 9 個獨立 AES-256-CTR ＋ HMAC-SHA256 加密庫 `app/data/vault_hknat.enc`（2.43 MB，按需懶載入、與既有主密鑰共用，公開版零洩漏）。
+2. **「植物課堂」新增第 3 子分頁 `📜 HK Naturalist (443)` 與文章閱讀器**（`app/js/views/botanyView.js`、`app/js/store.js`）：
+   - 保持桌面頂部導覽列簡潔，於既有 `🌱 植物課堂` 內新增 **`📜 HK Naturalist (443)`** 子分頁（`#/botany?tab=hknat`），支援 **36 期時序目錄瀏覽**、**6 大主題篩選**、**卷期篩選**、**「🌿 只看連結香港植物」篩選**及 **443 篇全文關鍵字即時檢索**。
+   - 文章閱讀器（`#/botany?tab=hknat&art=<id>`）頂部列出 **`🌿 本文提及之香港植物（科／屬／種）`** 可點擊標籤，並於英文內文將提及之香港植物拉丁學名自動加上可點擊虛線連結直達本 App 詳情頁；同時完整支援雙擊／「📖 點詞查字典」即時查閱離線植物詞典與同期刊上下篇切換。
+3. **科／屬／種詳情頁雙向歷史文獻回連專卡**（`app/js/views/detailView.js`、`app/css/styles.css`）：
+   - 解鎖後於已配對的香港植物科、屬、種詳情頁懶載入可摺疊 **`📜 香港自然學家（The Hong Kong Naturalist, 1930–1941）歷史文獻`** 專卡，顯示各相關文獻之卷期年份、主題標章、內文提及該植物的原始上下文摘錄，並可一鍵跳轉至全文閱讀器。
+4. **快取、設定與安全驗證**（`app/sw.js`、`app/js/app.js`、`app/js/views/notebookView.js`、`scripts/verify_data.py`、`scripts/verify_app.py`）：
+   - Service Worker 升版至 `hk-flora-v18`，將 `data/vault_hknat.enc` 納入離線資料包；`⚙ 設定` 補齊《The Hong Kong Naturalist》統計數據；公開版維持零洩漏。
+
+---
+
 ## v3.10.0 (2026-12-20) — Phase 13：《香港有毒植物圖鑑》（117 篇）× 《香港中草藥》第 1–8 冊全套（793 篇）
 ### 新增與優化
 1. **《Atlas of Poisonous Plants in Hong Kong》（醫管局毒理學參考化驗室，2018）雙語無損解析與整合**（`scripts/hk_poison_plants_parser.py` → 併入 `app/data/vault_hktrees.enc`）：

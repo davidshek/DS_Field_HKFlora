@@ -136,7 +136,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.10.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.11.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
@@ -148,6 +148,7 @@ function openSettingsDialog() {
         • 📘 Mabberley's Plant-Book (4th ed.)：${(vs.mabEntries || 0).toLocaleString()} 條世界科屬／異名／俗名 ＋ ${(vs.mabAuthors || 0).toLocaleString()} 位命名人縮寫 ＋ ${vs.mabAbbrevs || 0} 條縮寫<br/>
         • ✝️ 聖經植物詞典 (A Dictionary of Bible Plants)：${vs.biblePlants || 87} 種聖經植物原著考據、希伯來／希臘詞源與經文引用<br/>
         • 🌱 植物課堂 (Botany for Gardeners)：${vs.botanyChapters || 12} 章 ${vs.botanySections || 90} 節英文植物學課程 ＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
+        • 📜 The Hong Kong Naturalist (1930–1941)：${vs.hkNatIssues || 36} 期 ${vs.hkNatArticles || 443} 篇全文（${vs.hkNatBotanyArticles || 96} 篇植物 · 連結 ${vs.hkNatLinkedTaxa || 693} 個香港植物）<br/>
         • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
         • 🏛️ 拉丁學名詞源：${(vs.latinTerms || 0).toLocaleString()} 詞 ＋ ${(vs.latinLore || 0).toLocaleString()} 條花語典故（4 本權威參考書）<br/>
         ` : ''}

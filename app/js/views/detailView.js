@@ -20,6 +20,7 @@ import {
   getGenusDetail,
   getHkFunStories,
   getHkHerbInfo,
+  getHkNaturalist,
   getHkPoisonInfo,
   getHkTreeGuide,
   getLatinDict,
@@ -35,6 +36,7 @@ import {
   isSeen,
   isVaultUnlocked,
   lookupBiblePlants,
+  lookupHkNaturalistForTaxon,
   lookupMabberleyAuthors,
   lookupMabberleyEntry,
   PHOTO_SHOTS,
@@ -57,6 +59,7 @@ import { QUICK_ID_SCHEMA } from '../compareModal.js';
 import { openLightbox, openSightingModal } from './notebookView.js';
 import { openTagModal } from '../tagModal.js';
 import { LATIN_SOURCE_META, openDictModal, renderBiblePlantCard } from '../dictModal.js';
+import { HKNAT_TOPIC_META } from './botanyView.js';
 
 const ORGAN_META = [
   { id: 'habit', zh: '習性與整體', en: 'Habit' },
@@ -257,6 +260,7 @@ export async function renderDetailView(root, rank, id, params) {
   const etymFullSci = (detail.sci || detail.sciShort || '').trim();
   const etymHtml = vaultOpen ? renderLatinEtymologyCard(rank, etymSci, etymFullSci, regKey) : '';
   const bibleCardHtml = vaultOpen ? renderBibleCard(rank, etymSci, rank === 'family' ? id : '', regKey) : '';
+  const hkNatCardHtml = vaultOpen ? renderHkNatCard(rank, id, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
   const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
   const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
@@ -344,6 +348,7 @@ export async function renderDetailView(root, rank, id, params) {
     ${mabCardHtml}
     ${etymHtml}
     ${bibleCardHtml}
+    ${hkNatCardHtml}
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
@@ -708,6 +713,36 @@ export async function renderDetailView(root, rank, id, params) {
         })
         .catch(() => {
           bibleContainer.closest('.bible-card')?.remove();
+        });
+    }
+  }
+
+  // Hydrate The Hong Kong Naturalist (1930–1941) Historical Backlinks Card (v3.11.0)
+  const hkNatContainer = root.querySelector('#hknat-card-body');
+  const bindHkNatCardEvents = (container) => {
+    container?.querySelector('#btn-hknat-more-links')?.addEventListener('click', () => {
+      container.innerHTML = renderHkNatCardInner(rank, id, true);
+    });
+  };
+  if (hkNatContainer) {
+    if (state.hkNaturalist) {
+      bindHkNatCardEvents(hkNatContainer);
+    } else {
+      getHkNaturalist()
+        .then(() => {
+          if (!hkNatContainer.isConnected) return;
+          const hits = lookupHkNaturalistForTaxon(rank, id);
+          if (!hits.length) {
+            hkNatContainer.closest('.hknat-card')?.remove();
+            return;
+          }
+          const badgeEl = hkNatContainer.closest('.hknat-card')?.querySelector('[data-hknat-count]');
+          if (badgeEl) badgeEl.textContent = `${hits.length} 篇歷史文獻`;
+          hkNatContainer.innerHTML = renderHkNatCardInner(rank, id, false);
+          bindHkNatCardEvents(hkNatContainer);
+        })
+        .catch(() => {
+          hkNatContainer.closest('.hknat-card')?.remove();
         });
     }
   }
@@ -2051,6 +2086,92 @@ function renderHkHerbCard(info, regKey) {
         <div class="medical-disclaimer">
           ${esc(info.disclaimerZh || '免責聲明：本中草藥資料整理自《香港中草藥》第 1–8 冊（莊兆祥、李甯漢主編，香港商務印書館），僅供植物辨識與傳統文獻參考，切勿自行採藥服用。')}
         </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.11.0 The Hong Kong Naturalist (1930–1941) Historical Backlinks Card ----------------
+function renderHkNatCardInner(rank, id, showAll = false) {
+  const hits = lookupHkNaturalistForTaxon(rank, id);
+  if (!hits.length) return '';
+  const shown = showAll ? hits : hits.slice(0, 6);
+  return `
+    <div style="display:grid; gap:8px;">
+      ${shown.map(({ art, snip }) => {
+        const tm = HKNAT_TOPIC_META[art.tp] || HKNAT_TOPIC_META.general;
+        const url = `#/botany?tab=hknat&art=${encodeURIComponent(art.id)}`;
+        return `
+          <div class="hknat-backlink-item">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+              <div style="flex:1; min-width:200px;">
+                <a href="${url}" style="font-weight:700; color:var(--primary); font-size:0.92rem; text-decoration:none;">${esc(art.t)}</a>
+                <div class="pill-bar" style="gap:5px; margin-top:4px;">
+                  <span class="badge badge-hk">${esc(art._issueLabel)} · ${esc(art._issueDate)}</span>
+                  <span class="badge ${tm.badge}">${esc(tm.short)}</span>
+                  <span class="badge badge-sz">${art.p} pp.</span>
+                </div>
+              </div>
+              <a href="${url}" class="btn btn-sm btn-soft" style="min-height:26px; font-size:0.76rem;">閱讀全文 →</a>
+            </div>
+            ${snip ? `<p class="hknat-backlink-snip">${esc(snip)}</p>` : ''}
+          </div>`;
+      }).join('')}
+      ${!showAll && hits.length > shown.length ? `
+        <div style="text-align:center; padding-top:4px;">
+          <button type="button" id="btn-hknat-more-links" class="btn btn-sm btn-soft">展開全部 ${hits.length} 篇相關歷史文獻</button>
+        </div>` : ''}
+    </div>
+    <div style="margin-top:9px; font-size:0.75rem; color:var(--ink-3);">
+      出處：<em>The Hong Kong Naturalist</em>（1930–1941，Vols. 1–10 &amp; Supplements，G. A. C. Herklots &amp; A. H. Crook 主編）。點擊文章標題可即時跳轉至全文閱讀器。
+    </div>
+  `;
+}
+
+function renderHkNatCard(rank, id, regKey) {
+  if (state.hkNaturalist) {
+    const hits = lookupHkNaturalistForTaxon(rank, id);
+    if (!hits.length) return '';
+    const cKey = regKey('sec_hknat');
+    const collapsed = isSectionCollapsed(cKey);
+    return `
+      <section class="card hknat-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">📜 香港自然學家（<em>The Hong Kong Naturalist</em>, 1930–1941）歷史文獻</h3>
+            <span class="badge badge-both" data-hknat-count>${hits.length} 篇歷史文獻</span>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <a href="#/botany?tab=hknat" class="btn btn-sm btn-soft" data-no-toggle>📜 瀏覽全刊</a>
+            ${renderCollapseChevron(collapsed)}
+          </div>
+        </div>
+        <div class="collapsible-body" id="hknat-card-body" style="margin-top:10px;">
+          ${renderHkNatCardInner(rank, id, false)}
+        </div>
+      </section>
+    `;
+  }
+
+  // Lazy-hydrate shell on first detail page visit after unlock
+  const cKey = regKey('sec_hknat');
+  const collapsed = isSectionCollapsed(cKey);
+  return `
+    <section class="card hknat-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">📜 香港自然學家（<em>The Hong Kong Naturalist</em>, 1930–1941）歷史文獻</h3>
+          <span class="badge badge-both" data-hknat-count>載入索引中…</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <a href="#/botany?tab=hknat" class="btn btn-sm btn-soft" data-no-toggle>📜 瀏覽全刊</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+      <div class="collapsible-body" id="hknat-card-body" style="margin-top:10px;">
+        <div style="font-size:0.84rem; color:var(--ink-3);">⏳ 正在比對 1930–1941 年《The Hong Kong Naturalist》36 期歷史文獻…</div>
       </div>
     </section>
   `;

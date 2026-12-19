@@ -60,6 +60,7 @@ export const state = {
   bibleBySpecies: null,
   bibleByGenus: null,
   botanyCourse: null,
+  hkNaturalist: null,
   mabberley: null,
   mabByKey: null,
   mabAuthorByKey: null,
@@ -1539,6 +1540,79 @@ export async function getBotanyCourse() {
     state.botanyCourse = { ...raw, _flatSections: flatSections, _secById: secById, glossary };
   }
   return state.botanyCourse;
+}
+
+// ---------------- The Hong Kong Naturalist (1930–1941) Lazy Archive Engine (v3.11.0) ----------------
+let _hknatLoadPromise = null;
+
+export async function getHkNaturalist() {
+  if (!isVaultUnlocked()) return null;
+  if (state.hkNaturalist) return state.hkNaturalist;
+  if (!_hknatLoadPromise) {
+    _hknatLoadPromise = decryptVaultAsset('./data/vault_hknat.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        const issues = raw.issues || [];
+        const artById = new Map();
+        const articles = (raw.articles || []).map((a, idx) => {
+          const iss = issues[a.ii] || {};
+          const rec = {
+            ...a,
+            _idx: idx,
+            _issueLabel: iss.lb || '',
+            _issueDate: iss.dt || '',
+            _issueYear: iss.yr || 0,
+            _issueId: iss.id || '',
+            _isSup: !!iss.sup,
+            _taxaCount: (a.f?.length || 0) + (a.g?.length || 0) + (a.s?.length || 0),
+            _qTitle: `${a.t || ''} ${iss.lb || ''} ${iss.dt || ''}`.toLowerCase(),
+            _qText: (a.tx || '').toLowerCase(),
+          };
+          artById.set(rec.id, rec);
+          return rec;
+        });
+        // Wire prev/next article inside each issue
+        for (const iss of issues) {
+          const ids = iss.arts || [];
+          ids.forEach((aid, i) => {
+            const rec = artById.get(aid);
+            if (!rec) return;
+            rec._prevInIssue = i > 0 ? ids[i - 1] : '';
+            rec._nextInIssue = i < ids.length - 1 ? ids[i + 1] : '';
+          });
+        }
+        state.hkNaturalist = { ...raw, issues, articles, _artById: artById };
+        return state.hkNaturalist;
+      })
+      .finally(() => {
+        _hknatLoadPromise = null;
+      });
+  }
+  return _hknatLoadPromise;
+}
+
+/**
+ * Look up all Hong Kong Naturalist (1930–1941) articles mentioning a HK Family, Genus, or Species.
+ * Returns array of { art, snip } sorted with botany articles first, then chronologically.
+ */
+export function lookupHkNaturalistForTaxon(rank, id) {
+  const archive = state.hkNaturalist;
+  if (!archive || !id) return [];
+  const rk = rank === 'family' ? 'f' : (rank === 'genus' ? 'g' : 's');
+  const rows = archive.taxonIndex?.[rk]?.[id];
+  if (!rows || !rows.length) return [];
+  const out = [];
+  for (const r of rows) {
+    const art = archive._artById.get(r.a);
+    if (!art) continue;
+    out.push({ art, snip: r.q || '' });
+  }
+  out.sort((a, b) => {
+    const bBot = (b.art.tp === 'botany' ? 1 : 0) - (a.art.tp === 'botany' ? 1 : 0);
+    if (bBot) return bBot;
+    return a.art._idx - b.art._idx;
+  });
+  return out;
 }
 
 /**
