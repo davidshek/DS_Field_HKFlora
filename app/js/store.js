@@ -994,6 +994,66 @@ export async function loadAndApplyKfbgVault() {
             if (!gList.includes(sObj.id)) gList.push(sObj.id);
           }
         }
+        // Merge 《香港有毒植物圖鑑》 (117 monographs: 115 plants + 2 HK poisonous fungi)
+        const hkp = hkt.hkPoison;
+        if (hkp) {
+          for (const [sid, pCard] of Object.entries(hkp.speciesOverlay || {})) {
+            const sp = state.spById.get(sid);
+            if (sp) {
+              sp.isPoison = 1;
+              if (pCard.isFungus) sp.isFungus = 1;
+              const toxTerms = (pCard.zhData?.toxicity || []).map((x) => x.v).join(' ');
+              const extraQ = `${pCard.zh || ''} ${pCard.zhAliases || ''} ${pCard.enCommon || ''} ${pCard.zhData?.parts || ''} ${toxTerms.slice(0, 180)}`;
+              if (extraQ.trim()) sp._q = `${sp._q} ${normalizeSearch(extraQ)}`;
+            }
+          }
+          for (const sRaw of hkp.newSpeciesIndex || []) {
+            if (state.spById.has(sRaw.id)) continue;
+            const pCard = hkp.newSpeciesDetail?.[sRaw.id]?.hkPoison;
+            const toxTerms = (pCard?.zhData?.toxicity || []).map((x) => x.v).join(' ');
+            const sObj = {
+              ...sRaw,
+              _q: normalizeSearch(
+                `${sRaw.sci} ${sRaw.zhHK} ${sRaw.en || ''} ${pCard?.zhAliases || ''} ${pCard?.enCommon || ''} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${toxTerms.slice(0, 180)}`
+              ),
+              _trSet: new Set(sRaw.tr || []),
+            };
+            state.species.push(sObj);
+            state.spById.set(sObj.id, sObj);
+            if (sObj.gid && state.generaDetail?.[sObj.gid]) {
+              const gList = state.generaDetail[sObj.gid].species || [];
+              if (!gList.includes(sObj.id)) gList.push(sObj.id);
+            }
+          }
+        }
+        // Merge 《香港中草藥》第 1–8 冊 (~800 HK medicinal herbs)
+        const hkh = hkt.hkHerbs;
+        if (hkh) {
+          for (const [sid, hArr] of Object.entries(hkh.speciesOverlay || {})) {
+            const sp = state.spById.get(sid);
+            if (sp && Array.isArray(hArr) && hArr.length) {
+              sp.isHerb = 1;
+              const extraQ = hArr.map((h) => `${h.zh || ''} ${h.zhData?.aliases || ''} ${(h.zhData?.props || '').slice(0, 80)}`).join(' ');
+              if (extraQ.trim()) sp._q = `${sp._q} ${normalizeSearch(extraQ)}`;
+            }
+          }
+          for (const sRaw of hkh.newSpeciesIndex || []) {
+            if (state.spById.has(sRaw.id)) continue;
+            const hArr = hkh.newSpeciesDetail?.[sRaw.id]?.hkHerbs || [];
+            const extraQ = hArr.map((h) => `${h.zh || ''} ${h.zhData?.aliases || ''} ${(h.zhData?.props || '').slice(0, 80)}`).join(' ');
+            const sObj = {
+              ...sRaw,
+              _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${extraQ}`),
+              _trSet: new Set(sRaw.tr || []),
+            };
+            state.species.push(sObj);
+            state.spById.set(sObj.id, sObj);
+            if (sObj.gid && state.generaDetail?.[sObj.gid]) {
+              const gList = state.generaDetail[sObj.gid].species || [];
+              if (!gList.includes(sObj.id)) gList.push(sObj.id);
+            }
+          }
+        }
       }
     } catch (_) {}
   }
@@ -1105,6 +1165,15 @@ export async function getGenusDetail(id) {
         }
       }
     }
+    for (const extraList of [state.vaultHkTrees?.hkPoison?.newSpeciesIndex, state.vaultHkTrees?.hkHerbs?.newSpeciesIndex]) {
+      for (const sRaw of extraList || []) {
+        if (sRaw.gid && state.generaDetail[sRaw.gid]) {
+          const arr = state.generaDetail[sRaw.gid].species || [];
+          if (!arr.includes(sRaw.id)) arr.push(sRaw.id);
+          state.generaDetail[sRaw.gid].species = arr;
+        }
+      }
+    }
   }
   return state.generaDetail[id] || state.vaultCnFlora?.newGeneraDetail?.[id] || null;
 }
@@ -1133,6 +1202,30 @@ export function getHkFunStories(rank, id) {
   if (rank === 'genus') return hf.genera?.[id] || [];
   if (rank === 'family') return hf.families?.[id] || [];
   return [];
+}
+
+export function getHkPoisonInfo(spId) {
+  if (!isVaultUnlocked() || !state.vaultHkTrees?.hkPoison) return null;
+  const hkp = state.vaultHkTrees.hkPoison;
+  const entry = hkp.speciesOverlay?.[spId] || hkp.newSpeciesDetail?.[spId]?.hkPoison || null;
+  if (!entry) return null;
+  return {
+    entry,
+    disclaimerZh: hkp.disclaimerZh || '',
+    disclaimerEn: hkp.disclaimerEn || '',
+  };
+}
+
+export function getHkHerbInfo(spId) {
+  if (!isVaultUnlocked() || !state.vaultHkTrees?.hkHerbs) return null;
+  const hkh = state.vaultHkTrees.hkHerbs;
+  const entries = hkh.speciesOverlay?.[spId] || hkh.newSpeciesDetail?.[spId]?.hkHerbs || null;
+  if (!entries || !entries.length) return null;
+  return {
+    entries,
+    disclaimerZh: hkh.disclaimerZh || '',
+    disclaimerEn: hkh.disclaimerEn || '',
+  };
 }
 
 export async function getTopKeys() {
@@ -1877,6 +1970,10 @@ export async function getSpeciesDetail(id) {
   let det = null;
   if (state.vaultHkTrees?.newSpeciesDetail?.[id]) {
     det = state.vaultHkTrees.newSpeciesDetail[id];
+  } else if (state.vaultHkTrees?.hkPoison?.newSpeciesDetail?.[id]) {
+    det = state.vaultHkTrees.hkPoison.newSpeciesDetail[id];
+  } else if (state.vaultHkTrees?.hkHerbs?.newSpeciesDetail?.[id]) {
+    det = state.vaultHkTrees.hkHerbs.newSpeciesDetail[id];
   } else if (state.vaultKfbg?.speciesDetail?.[id]) {
     det = state.vaultKfbg.speciesDetail[id];
   } else {

@@ -427,6 +427,8 @@ function renderMatchResults(matchedSpecies, hkOnly) {
             <div class="taxon-meta">
               ${f ? `<span class="badge badge-sz">${esc(taxonDisplayZh(f) || f.sci)}</span>` : ''}
               ${s.nat === '原生' ? `<span class="badge badge-native">原生</span>` : ''}
+              ${isVaultUnlocked() && s.isPoison ? `<span class="badge badge-poison">☠️ 有毒</span>` : ''}
+              ${isVaultUnlocked() && s.isHerb ? `<span class="badge badge-herb">🌿 中草藥</span>` : ''}
               ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
               ${organBadges.join('')}
             </div>

@@ -56,6 +56,8 @@ from mabberley_parser import parse_mabberley_book  # noqa: E402
 from bible_plants_parser import parse_bible_plants  # noqa: E402
 from botany_course_parser import parse_botany_course  # noqa: E402
 from hk_fun_plants_ocr_parser import parse_hk_fun_plants  # noqa: E402
+from hk_poison_plants_parser import parse_hk_poison_plants  # noqa: E402
+from hk_herbs_ocr_parser import parse_hk_herbs  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -2923,8 +2925,266 @@ def main() -> None:
         f"{hkf_st['generaMatched']} HK gens, {hkf_st['familiesMatched']} HK fams ({hkf_st['totalStories']} stories)!"
     )
 
+    # Shared helper to resolve any binomial / synonym / HK Chinese name against all existing species (FOHK + KFBG + HK Trees + newly added)
+    all_sp_by_bi: dict[str, str] = {}
+    all_sp_by_syn: dict[str, str] = {}
+    all_sp_by_zh: dict[str, str] = {}
+    for s in species_list:
+        bi = norm_hktree_sci(s["sciShort"])
+        if bi and (bi not in all_sp_by_bi or s["isHK"]):
+            all_sp_by_bi[bi] = s["id"]
+        for syn in s.get("synonyms") or []:
+            sbi = norm_hktree_sci(syn)
+            if sbi and (sbi not in all_sp_by_syn or s["isHK"]):
+                all_sp_by_syn[sbi] = s["id"]
+        for zf in (s.get("zhHK", ""), s.get("zhSZ", "")):
+            for zp in re.split(r"[、，,;；/／\s]+", zf):
+                zp = zp.strip()
+                if len(zp) >= 2 and (zp not in all_sp_by_zh or s["isHK"]):
+                    all_sp_by_zh[zp] = s["id"]
+    for s in hktree_new_sp_index:
+        bi = norm_hktree_sci(s["sShort"])
+        if bi and bi not in all_sp_by_bi:
+            all_sp_by_bi[bi] = s["id"]
+        if s.get("zhHK") and len(s["zhHK"]) >= 2 and s["zhHK"] not in all_sp_by_zh:
+            all_sp_by_zh[s["zhHK"]] = s["id"]
+
+    _EMPTY_QID = {k: [] for k in ("growthForm", "climbingMethod", "habitats", "leafArrangement", "leafType", "leafIndumentum", "leafShape", "leafMargin", "leafTexture", "plantSex", "flowerColor", "inflPosition", "inflType", "fruitType", "fruitColor", "fruitShape")}
+
+    def _resolve_fam_gen(sci_str: str, fam_sci: str = "", fam_zh: str = "") -> tuple[str, str]:
+        fk_n = norm_family_key(fam_sci) if fam_sci else ""
+        fid_r = fam_key_to_id.get(fk_n, "")
+        if not fid_r and fam_zh:
+            for fobj in families.values():
+                if fobj.get("zhHK") == fam_zh or fobj.get("zhSZ") == fam_zh:
+                    fid_r = fobj["id"]
+                    break
+        gk_n = norm_genus_key(sci_str)
+        gid_r = gen_key_to_id.get(gk_n, "")
+        if not fid_r and gid_r and gid_r in genera:
+            fid_r = genera[gid_r].get("familyId", "")
+        return fid_r, gid_r
+
+    # Parse 《香港有毒植物圖鑑》 (HA TRL 2018 — 117 bilingual monographs: 115 plants + 2 HK poisonous fungi)
+    hk_poison_raw = parse_hk_poison_plants(REF_DIR)
+    poison_sp_overlay: dict[str, dict[str, Any]] = {}
+    poison_new_sp_index: list[dict[str, Any]] = []
+    poison_new_sp_detail: dict[str, dict[str, Any]] = {}
+    poison_new_slugs: set[str] = set()
+
+    for pe in hk_poison_raw["entries"]:
+        bi = norm_hktree_sci(pe["sci"])
+        matched_sid = all_sp_by_bi.get(bi) or all_sp_by_syn.get(bi)
+        if not matched_sid and pe.get("zh") and not pe.get("isFungus"):
+            matched_sid = all_sp_by_zh.get(pe["zh"])
+        if matched_sid:
+            poison_sp_overlay[matched_sid] = pe
+        else:
+            slug = re.sub(r"[^a-z0-9]+", "_", bi or pe["sci"].lower()).strip("_")
+            if not slug or slug in poison_new_slugs:
+                continue
+            poison_new_slugs.add(slug)
+            sid = f"S_POISON_{slug}"
+            fid_p, gid_p = ("", "") if pe["isFungus"] else _resolve_fam_gen(pe["sci"], pe.get("famSci", ""), pe.get("famZh", ""))
+            sci_short = " ".join(pe["sci"].split()[:2])
+            pt_lbl = "真菌（附錄：本地毒菇）" if pe["isFungus"] else "被子植物"
+            poison_new_sp_index.append({
+                "id": sid,
+                "hk": 1,
+                "c": -1,
+                "fid": fid_p,
+                "gid": gid_p,
+                "sci": pe["sci"],
+                "sShort": sci_short,
+                "zhHK": pe["zh"] or sci_short,
+                "zhSZ": "",
+                "en": pe.get("enCommon", ""),
+                "src": "poison",
+                "nat": "本地記錄" if pe["isFungus"] else "栽培／記錄",
+                "pt": pt_lbl,
+                "fern": 0,
+                "c96": 0,
+                "c586": 0,
+                "fl": [],
+                "fr": [],
+                "img": 0,
+                "apg": pe.get("famSci", ""),
+                "apgZh": pe.get("famZh", ""),
+                "apgDiff": 0,
+                "syns": [],
+                "tr": [],
+                "io": {},
+                "isPoison": 1,
+                "isFungus": 1 if pe["isFungus"] else 0,
+            })
+            poison_new_sp_detail[sid] = {
+                "id": sid,
+                "isHK": True,
+                "familyId": fid_p,
+                "genusId": gid_p,
+                "sci": pe["sci"],
+                "sciShort": sci_short,
+                "zhHK": pe["zh"] or sci_short,
+                "zhSZ": "",
+                "en": pe.get("enCommon", ""),
+                "src": "poison",
+                "zhSrc": "poison",
+                "plantType": pt_lbl,
+                "isFern": False,
+                "native": "本地記錄" if pe["isFungus"] else "栽培／記錄",
+                "cap96": False,
+                "cap586": False,
+                "rpphk": "",
+                "flText": "",
+                "frText": "",
+                "flMonths": [],
+                "frMonths": [],
+                "illus": "",
+                "illusDesc": "",
+                "synonyms": [],
+                "fohk": None,
+                "fosz": None,
+                "traits": [],
+                "traitSnippets": {},
+                "indOrgans": {},
+                "quickId": dict(_EMPTY_QID),
+                "hkPoison": pe,
+            }
+            if bi and bi not in all_sp_by_bi:
+                all_sp_by_bi[bi] = sid
+            if pe.get("zh") and pe["zh"] not in all_sp_by_zh:
+                all_sp_by_zh[pe["zh"]] = sid
+
+    hk_poison_payload = {
+        "source": hk_poison_raw["source"],
+        "disclaimerZh": hk_poison_raw["disclaimerZh"],
+        "disclaimerEn": hk_poison_raw["disclaimerEn"],
+        "stats": {
+            **hk_poison_raw["stats"],
+            "matched": len(poison_sp_overlay),
+            "newSpecies": len(poison_new_sp_index),
+        },
+        "speciesOverlay": poison_sp_overlay,
+        "newSpeciesIndex": poison_new_sp_index,
+        "newSpeciesDetail": poison_new_sp_detail,
+    }
+    print(
+        f"      HK Poisonous Plants (HA TRL 2018): {hk_poison_raw['stats']['total']} monographs "
+        f"({len(poison_sp_overlay)} matched existing + {len(poison_new_sp_index)} new incl. {hk_poison_raw['stats']['fungi']} fungi, "
+        f"{hk_poison_raw['stats']['trlCases']} TRL cases) in {hk_poison_raw['stats']['parseSeconds']}s"
+    )
+
+    # Parse 全套《香港中草藥》第 1–8 冊 (~800 bilingual HK medicinal herbs, cached WinRT OCR)
+    hk_herbs_raw = parse_hk_herbs(REF_DIR, workers=4)
+    herbs_sp_overlay: dict[str, list[dict[str, Any]]] = {}
+    herbs_new_sp_index: list[dict[str, Any]] = []
+    herbs_new_sp_detail: dict[str, dict[str, Any]] = {}
+    herbs_new_by_slug: dict[str, str] = {}
+
+    for he in hk_herbs_raw["entries"]:
+        bi = norm_hktree_sci(he["sci"])
+        matched_sid = all_sp_by_bi.get(bi) or all_sp_by_syn.get(bi)
+        if not matched_sid and he.get("zh"):
+            matched_sid = all_sp_by_zh.get(he["zh"])
+        if matched_sid:
+            herbs_sp_overlay.setdefault(matched_sid, []).append(he)
+        else:
+            slug = re.sub(r"[^a-z0-9]+", "_", bi or he["sci"].lower()).strip("_")
+            if not slug:
+                continue
+            if slug in herbs_new_by_slug:
+                existing_sid = herbs_new_by_slug[slug]
+                herbs_new_sp_detail[existing_sid]["hkHerbs"].append(he)
+                continue
+            sid = f"S_HERB_{slug}"
+            herbs_new_by_slug[slug] = sid
+            fid_h, gid_h = _resolve_fam_gen(he["sci"])
+            sci_short = " ".join(he["sci"].split()[:2])
+            herbs_new_sp_index.append({
+                "id": sid,
+                "hk": 1,
+                "c": -1,
+                "fid": fid_h,
+                "gid": gid_h,
+                "sci": he["sci"],
+                "sShort": sci_short,
+                "zhHK": he["zh"] or sci_short,
+                "zhSZ": "",
+                "en": "",
+                "src": "hkherb",
+                "nat": "栽培／藥用",
+                "pt": "被子植物",
+                "fern": 0,
+                "c96": 0,
+                "c586": 0,
+                "fl": [],
+                "fr": [],
+                "img": 0,
+                "apg": "",
+                "apgZh": "",
+                "apgDiff": 0,
+                "syns": [],
+                "tr": [],
+                "io": {},
+                "isHerb": 1,
+            })
+            herbs_new_sp_detail[sid] = {
+                "id": sid,
+                "isHK": True,
+                "familyId": fid_h,
+                "genusId": gid_h,
+                "sci": he["sci"],
+                "sciShort": sci_short,
+                "zhHK": he["zh"] or sci_short,
+                "zhSZ": "",
+                "en": "",
+                "src": "hkherb",
+                "zhSrc": "hkherb",
+                "plantType": "被子植物",
+                "isFern": False,
+                "native": "栽培／藥用",
+                "cap96": False,
+                "cap586": False,
+                "rpphk": "",
+                "flText": "",
+                "frText": "",
+                "flMonths": [],
+                "frMonths": [],
+                "illus": "",
+                "illusDesc": "",
+                "synonyms": [],
+                "fohk": None,
+                "fosz": None,
+                "traits": [],
+                "traitSnippets": {},
+                "indOrgans": {},
+                "quickId": dict(_EMPTY_QID),
+                "hkHerbs": [he],
+            }
+            if bi and bi not in all_sp_by_bi:
+                all_sp_by_bi[bi] = sid
+
+    hk_herbs_payload = {
+        "source": hk_herbs_raw["source"],
+        "disclaimerZh": hk_herbs_raw["disclaimerZh"],
+        "disclaimerEn": hk_herbs_raw["disclaimerEn"],
+        "stats": {
+            **hk_herbs_raw["stats"],
+            "matched": len(herbs_sp_overlay),
+            "newSpecies": len(herbs_new_sp_index),
+            "uniqueSpecies": len(herbs_sp_overlay) + len(herbs_new_sp_index),
+        },
+        "speciesOverlay": herbs_sp_overlay,
+        "newSpeciesIndex": herbs_new_sp_index,
+        "newSpeciesDetail": herbs_new_sp_detail,
+    }
+    print(
+        f"      HK Medicinal Herbs (Vols 1-8): {hk_herbs_raw['stats']['total']} entries across {hk_herbs_raw['stats']['volumes']} vols "
+        f"({len(herbs_sp_overlay)} matched existing + {len(herbs_new_sp_index)} new species)!"
+    )
+
     vault_hktrees_payload = {
-        "version": "1.1",
+        "version": "1.2",
         "source": "《香港觀賞樹木彙編》第 1–3 冊（歐陽卓立著 · 香港自然探索學會）",
         "stats": {
             "families": len(hktree_fam_guides),
@@ -2934,6 +3194,8 @@ def main() -> None:
             "totalSpecies": len(hktree_sp_overlay) + len(hktree_new_sp_index),
             "volumes": hk_trees_raw["stats"]["volumes"],
             "hkFun": hkf_st,
+            "hkPoison": hk_poison_payload["stats"],
+            "hkHerbs": hk_herbs_payload["stats"],
         },
         "familyGuides": hktree_fam_guides,
         "genusGuides": hktree_gen_guides,
@@ -2941,6 +3203,8 @@ def main() -> None:
         "newSpeciesIndex": hktree_new_sp_index,
         "newSpeciesDetail": hktree_new_sp_detail,
         "hkFun": hk_fun_data,
+        "hkPoison": hk_poison_payload,
+        "hkHerbs": hk_herbs_payload,
     }
     print(
         f"      HK Ornamental Trees matched: {len(hktree_fam_guides)} fams, {len(hktree_gen_guides)} gens, "
@@ -3196,6 +3460,12 @@ def main() -> None:
             "hkFunSpecies": hkf_st["speciesMatched"],
             "hkFunGenera": hkf_st["generaMatched"],
             "hkFunStories": hkf_st["totalStories"],
+            "hkPoisonTotal": hk_poison_payload["stats"]["total"],
+            "hkPoisonPlants": hk_poison_payload["stats"]["plants"],
+            "hkPoisonFungi": hk_poison_payload["stats"]["fungi"],
+            "hkPoisonTrlCases": hk_poison_payload["stats"]["trlCases"],
+            "hkHerbsTotal": hk_herbs_payload["stats"]["uniqueSpecies"],
+            "hkHerbsVols": hk_herbs_payload["stats"]["volumes"],
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3397,7 +3667,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.9.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.10.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3432,7 +3702,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.9.0",
+        "appVersion": "3.10.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),

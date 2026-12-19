@@ -198,7 +198,7 @@ def main() -> None:
     assert total_hkt_sp >= 240, f"Expected >=240 HK Trees species, got {total_hkt_sp}"
     print(f"PASS: vault_hktrees.enc decrypted & verified! ({len(v_hkt['familyGuides'])} fams, {len(v_hkt['genusGuides'])} gens, {len(v_hkt['speciesOverlay'])} matched + {len(v_hkt['newSpeciesIndex'])} new sps)")
 
-    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora / mabberley / v3.9.0 books in public bundles
+    # Verify zero leakage of zhTW / kfbgNo / hktree / cn_flora / mabberley / v3.9.0 / v3.10.0 books in public bundles
     for fp in DATA_DIR.rglob("*.json"):
         txt = fp.read_text(encoding="utf-8")
         for forbidden in (
@@ -206,8 +206,35 @@ def main() -> None:
             '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"',
             "Mabberley's Plant-Book",
             "Dictionary of Bible Plants", "Botany for Gardeners", '"biblePlants"', "香港有趣植物", '"hkFun"',
+            "Atlas of Poisonous Plants", "毒理學參考化驗室", '"hkPoison"', "S_POISON_", "Amanita farinosa",
+            "香港中草藥", '"hkHerbs"', "S_HERB_",
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
+
+    # Verify v3.10.0 HK Poisonous Plants (HA TRL 2018) inside vault_hktrees.enc
+    hkp = v_hkt.get("hkPoison", {})
+    hkp_st = hkp.get("stats", {})
+    assert hkp_st.get("total") == 117, f"Expected 117 HK Poisonous monographs, got {hkp_st}"
+    assert hkp_st.get("bothLang") == 117, f"Expected 117 bilingual monographs, got {hkp_st}"
+    assert hkp_st.get("fungi") == 2, f"Expected 2 HK poisonous fungi, got {hkp_st}"
+    assert hkp_st.get("trlCases", 0) >= 19, f"Low TRL cases count: {hkp_st}"
+    hkp_blob = json.dumps(hkp, ensure_ascii=False)
+    assert "\ufffd" not in hkp_blob and not any(0xE000 <= ord(c) <= 0xF8FF for c in hkp_blob), "Garbled text in hkPoison!"
+    print(
+        f"PASS: HK Poisonous Plants (HA TRL 2018) verified in vault_hktrees.enc! "
+        f"({hkp_st['total']} monographs: {hkp_st['plants']} plants + {hkp_st['fungi']} fungi, {hkp_st['trlCases']} TRL cases, 0 garbled)"
+    )
+
+    # Verify v3.10.0 HK Medicinal Herbs (Vols 1-8) inside vault_hktrees.enc
+    hkh = v_hkt.get("hkHerbs", {})
+    hkh_st = hkh.get("stats", {})
+    assert hkh_st.get("volumes") == 8, f"Expected all 8 volumes of HK Herbs, got {hkh_st}"
+    assert hkh_st.get("total", 0) >= 720, f"Low HK Herbs entry count across 8 vols: {hkh_st}"
+    print(
+        f"PASS: HK Medicinal Herbs (Vols 1-8) verified in vault_hktrees.enc! "
+        f"({hkh_st['total']} entries / {hkh_st['uniqueSpecies']} unique sps across {hkh_st['volumes']} vols: "
+        f"{hkh_st['matched']} matched + {hkh_st['newSpecies']} new)"
+    )
 
     # Verify v3.9.0 HK Fun Plants (Vol.1-2) inside vault_hktrees.enc
     hkfun = v_hkt.get("hkFun", {})

@@ -19,6 +19,8 @@ import {
   getFamilyGuides,
   getGenusDetail,
   getHkFunStories,
+  getHkHerbInfo,
+  getHkPoisonInfo,
   getHkTreeGuide,
   getLatinDict,
   getMabberleyDict,
@@ -241,6 +243,10 @@ export async function renderDetailView(root, rank, id, params) {
   const isCnOnly = detail.src === 'cn';
   const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
   const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
+  const hkPoisonInfo = (vaultOpen && rank === 'species') ? getHkPoisonInfo(id) : null;
+  const hkPoisonHtml = hkPoisonInfo ? renderHkPoisonCard(hkPoisonInfo, regKey) : '';
+  const hkHerbInfo = (vaultOpen && rank === 'species') ? getHkHerbInfo(id) : null;
+  const hkHerbHtml = hkHerbInfo ? renderHkHerbCard(hkHerbInfo, regKey) : '';
   const hkFunStories = vaultOpen ? getHkFunStories(rank, id) : [];
   const hkFunHtml = hkFunStories.length ? renderHkFunCard(hkFunStories, regKey) : '';
   const cnFloraInfo = (vaultOpen && (rank === 'family' || rank === 'genus')) ? getCnFloraInfo(rank, id) : null;
@@ -297,7 +303,9 @@ export async function renderDetailView(root, rank, id, params) {
       ${renderApgSystemBox(rank, detail, fam)}
 
       <div class="detail-meta-strip">
-        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'hktree' ? 'badge-native' : detail.src === 'poison' ? 'badge-poison' : detail.src === 'hkherb' ? 'badge-herb' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.src === 'poison' ? '☠️ 醫管局毒理圖鑑' : detail.src === 'hkherb' ? '🌿 香港中草藥' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        ${vaultOpen && hkPoisonInfo?.entry?.isFungus ? `<span class="badge badge-poison">🍄 附錄：本地毒菇</span>` : (vaultOpen && hkPoisonInfo ? `<span class="badge badge-poison">☠️ 香港有毒植物</span>` : '')}
+        ${vaultOpen && hkHerbInfo ? `<span class="badge badge-herb">🌿 香港中草藥（${esc(Array.from(new Set(hkHerbInfo.entries.map((x) => `第${x.vol}冊`))).join('、'))}）</span>` : ''}
         ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
         ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
         ${detail.plantType ? `<span class="badge badge-sz">${esc(detail.plantType)}</span>` : ''}
@@ -328,6 +336,8 @@ export async function renderDetailView(root, rank, id, params) {
     </div>
 
     ${guideHtml}
+    ${hkPoisonHtml}
+    ${hkHerbHtml}
     ${hkTreeHtml}
     ${hkFunHtml}
     ${cnFloraHtml}
@@ -491,6 +501,32 @@ export async function renderDetailView(root, rank, id, params) {
       if (rec) openSightingModal(rec, () => renderDetailView(root, rank, id, params));
     });
   });
+
+  // In-place bilingual switcher for HK Poisonous Plants & HK Medicinal Herbs cards
+  root.querySelectorAll('[data-lang-switch]').forEach((seg) => {
+    seg.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lmode]');
+      if (!b) return;
+      const mode = b.dataset.lmode;
+      const card = seg.closest('.collapsible-sec');
+      if (!card) return;
+      seg.querySelectorAll('[data-lmode]').forEach((btn) => btn.classList.toggle('active', btn.dataset.lmode === mode));
+      card.querySelectorAll('[data-lpane]').forEach((p) => {
+        const k = p.dataset.lpane;
+        p.hidden = mode !== 'both' && k !== mode;
+      });
+    });
+  });
+
+  if (vaultOpen) {
+    root.querySelectorAll('.poison-en-text, .herb-en-text').forEach((el) => {
+      el.addEventListener('dblclick', (ev) => {
+        if (ev.target.closest('a, button')) return;
+        const w = extractWordAtEvent(ev);
+        if (w) openDictModal(w, { mode: 'en' });
+      });
+    });
+  }
 
   // Chinese Vascular Plant 3-Book Switcher (in-place tab swap without scroll jump)
   root.querySelector('#cn-flora-tabs')?.addEventListener('click', (e) => {
@@ -1335,6 +1371,8 @@ function renderChildrenList(rank, detail, regKey) {
                   </div>
                   <div class="taxon-actions-row">
                     <button type="button" class="btn btn-sm ${inCmp ? 'btn-ochre' : ''}" data-child-cmp="${s.id}">${inCmp ? '✓ 對比中' : '⚖️ 對比'}</button>
+                    ${unlocked && s.isPoison ? `<span class="badge badge-poison">☠️ 有毒</span>` : ''}
+                    ${unlocked && s.isHerb ? `<span class="badge badge-herb">🌿 中草藥</span>` : ''}
                     ${spKnown ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
                     ${spSeen ? `<span class="badge badge-both">✓ 已見</span>` : ''}
                     ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
@@ -1803,6 +1841,216 @@ function renderBibleCard(rank, sci, familyId, regKey) {
       </div>
       <div class="collapsible-body" id="bible-card-body" style="margin-top:10px;">
         <div style="font-size:0.84rem; color:var(--ink-3); padding:4px 0;">⏳ 正在比對聖經植物典故…</div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.10.0 Collapsible 《香港有毒植物圖鑑》 (HA TRL 2018) Card ----------------
+function renderHkPoisonLangBlock(data, isEn) {
+  if (!data) return '';
+  const L = isEn
+    ? {
+        parts: 'POISONOUS PARTS',
+        tox: 'TOXICITY',
+        mgmt: 'CLINICAL MANAGEMENT',
+        trl: 'CASES IN TRL (Hong Kong Local Cases)',
+        ident: 'IDENTIFICATION FEATURES',
+        med: 'MEDICINAL USES',
+        lab: 'LABORATORY ANALYSIS',
+        rem: 'REMARK',
+      }
+    : {
+        parts: '有毒部位',
+        tox: '毒理（有毒成份・劑量・機理・徵狀・事件）',
+        mgmt: '臨床治療',
+        trl: '🏥 香港醫管局毒理化驗室本地案例（TRL 案例）',
+        ident: '辨認特徵',
+        med: '藥用與注意事項',
+        lab: '🔬 化驗分析（LC-MS / 毒理檢測）',
+        rem: '備註',
+      };
+  const cls = isEn ? 'poison-en-text' : '';
+  return `
+    <div class="poison-lang-block ${cls}" style="display:grid; gap:10px;">
+      ${data.parts ? `
+        <div class="poison-parts-alert">
+          <strong>⚠️ ${L.parts}：</strong><span>${esc(data.parts)}</span>
+        </div>` : ''}
+      ${Array.isArray(data.toxicity) && data.toxicity.length ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.tox}</div>
+          <div style="display:grid; gap:6px;">
+            ${data.toxicity.map((t) => `
+              <div class="poison-tox-row">
+                <strong style="color:var(--ink);">${esc(t.l)}：</strong>
+                <span>${esc(t.v)}</span>
+              </div>`).join('')}
+          </div>
+        </div>` : ''}
+      ${data.management ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.mgmt}</div>
+          <div>${esc(data.management)}</div>
+        </div>` : ''}
+      ${data.trl ? `
+        <div class="poison-trl-box">
+          <div class="poison-sub-title" style="color:#8B2635;">${L.trl}</div>
+          <div>${esc(data.trl)}</div>
+        </div>` : ''}
+      ${data.ident ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.ident}</div>
+          <div>${esc(data.ident)}</div>
+        </div>` : ''}
+      ${data.medicinal ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.med}</div>
+          <div>${esc(data.medicinal)}</div>
+        </div>` : ''}
+      ${data.lab ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.lab}</div>
+          <div>${esc(data.lab)}</div>
+        </div>` : ''}
+      ${data.remark ? `
+        <div class="poison-sub-box">
+          <div class="poison-sub-title">${L.rem}</div>
+          <div>${esc(data.remark)}</div>
+        </div>` : ''}
+    </div>
+  `;
+}
+
+function renderHkPoisonCard(info, regKey) {
+  const e = info?.entry;
+  if (!e) return '';
+  const cKey = regKey('sec_hkpoison');
+  const collapsed = isSectionCollapsed(cKey);
+  const hasZh = !!e.zhData && Object.keys(e.zhData).length > 0;
+  const hasEn = !!e.en && Object.keys(e.en).length > 0;
+  const defaultMode = hasZh ? 'zh' : 'en';
+
+  return `
+    <section class="card poison-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.03rem; color:#9B1C1C;">${e.isFungus ? '🍄 香港有毒野菇（醫管局毒理圖鑑・附錄）' : '☠️ 香港有毒植物（醫管局毒理圖鑑）'}</h3>
+          ${e.zhData?.trl || e.en?.trl ? `<span class="badge badge-poison">🏥 含 TRL 本地案例</span>` : ''}
+          ${e.zhPage ? `<span class="badge badge-sz">繁中 p.${e.zhPage} · EN p.${e.enPage}</span>` : ''}
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          ${hasZh && hasEn ? `
+            <div class="segmented" data-lang-switch data-no-toggle>
+              <button type="button" data-lmode="zh" class="${defaultMode === 'zh' ? 'active' : ''}">繁體中文</button>
+              <button type="button" data-lmode="en" class="${defaultMode === 'en' ? 'active' : ''}">English</button>
+              <button type="button" data-lmode="both">中英對照</button>
+            </div>` : ''}
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        ${(e.zhAliases || e.enCommon) ? `
+          <div style="font-size:0.83rem; color:var(--ink-2); margin-bottom:10px; display:flex; flex-wrap:wrap; gap:6px 14px;">
+            ${e.zhAliases ? `<span><strong>別名：</strong>${esc(e.zhAliases)}</span>` : ''}
+            ${e.enCommon ? `<span><strong>英文俗名：</strong>${esc(e.enCommon)}</span>` : ''}
+          </div>` : ''}
+
+        ${hasZh ? `<div data-lpane="zh" ${defaultMode === 'zh' ? '' : 'hidden'}>${renderHkPoisonLangBlock(e.zhData, false)}</div>` : ''}
+        ${hasEn ? `<div data-lpane="en" ${defaultMode === 'en' ? '' : 'hidden'} style="margin-top:${hasZh ? '12px' : '0'};">${renderHkPoisonLangBlock(e.en, true)}</div>` : ''}
+
+        <div class="medical-disclaimer">
+          ${esc(info.disclaimerZh || '免責聲明：本毒理資料整理自醫院管理局毒理學參考化驗室《香港有毒植物圖鑑》（2018），僅供植物辨識與學術參考，不構成醫療建議。')}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.10.0 Collapsible 《香港中草藥（第 1–8 冊）》 Card ----------------
+const HERB_ZH_FIELDS = [
+  ['aliases', '別名'],
+  ['habitat', '生長環境'],
+  ['prep', '採集加工'],
+  ['props', '性味功能'],
+  ['indications', '主治用法'],
+  ['rx', '方例'],
+  ['notes', '附註／成份'],
+];
+
+const HERB_EN_FIELDS = [
+  ['habitat', 'Habitat'],
+  ['prep', 'Preparation'],
+  ['chars', 'Characteristics'],
+  ['indications', 'Indications'],
+  ['rx', 'Prescription'],
+  ['notes', 'Notes'],
+];
+
+function renderHkHerbCard(info, regKey) {
+  const entries = info?.entries || [];
+  if (!entries.length) return '';
+  const cKey = regKey('sec_hkherb');
+  const collapsed = isSectionCollapsed(cKey);
+  const volsText = Array.from(new Set(entries.map((e) => `第 ${e.vol} 冊 p.${e.pages}`))).join(' · ');
+  const hasEn = entries.some((e) => e.enData && Object.keys(e.enData).length > 0);
+
+  return `
+    <section class="card hkherb-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🌿 香港中草藥（第 1–8 冊）</h3>
+          <span class="badge badge-herb">${esc(volsText)}</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          ${hasEn ? `
+            <div class="segmented" data-lang-switch data-no-toggle>
+              <button type="button" data-lmode="zh" class="active">繁體中文</button>
+              <button type="button" data-lmode="en">English</button>
+              <button type="button" data-lmode="both">中英對照</button>
+            </div>` : ''}
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        <div style="display:grid; gap:14px;">
+          ${entries.map((h) => `
+            <div class="hkherb-entry-block">
+              <div style="display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 10px; margin-bottom:8px;">
+                <strong style="color:var(--primary); font-size:0.98rem;">${esc(h.zh || h.sci)}</strong>
+                <span class="sci-name" style="font-size:0.86rem; color:var(--ink-2);">${esc(h.sci)}</span>
+                <span class="badge badge-sz">第 ${esc(h.vol)} 冊 p.${esc(h.pages)}</span>
+              </div>
+
+              <div data-lpane="zh" style="display:grid; gap:7px; font-size:0.9rem; line-height:1.68; color:var(--ink);">
+                ${HERB_ZH_FIELDS.map(([fk, flbl]) => h.zhData?.[fk]
+                  ? `<div class="herb-field-row"><strong class="herb-field-lbl">${flbl}：</strong><span>${esc(h.zhData[fk])}</span></div>`
+                  : ''
+                ).join('')}
+                ${h.morphZh ? `
+                  <div class="herb-morph-box">
+                    <strong class="herb-field-lbl">🔍 原書右頁形態簡介：</strong><span>${esc(h.morphZh)}</span>
+                  </div>` : ''}
+              </div>
+
+              ${h.enData && Object.keys(h.enData).length ? `
+                <div data-lpane="en" hidden class="herb-en-text" style="display:grid; gap:6px; font-size:0.88rem; line-height:1.65; color:var(--ink); margin-top:8px; padding-top:8px; border-top:1px dashed var(--border);">
+                  ${HERB_EN_FIELDS.map(([fk, flbl]) => h.enData?.[fk]
+                    ? `<div class="herb-field-row"><strong class="herb-field-lbl">${flbl}: </strong><span>${esc(h.enData[fk])}</span></div>`
+                    : ''
+                  ).join('')}
+                </div>` : ''}
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="medical-disclaimer">
+          ${esc(info.disclaimerZh || '免責聲明：本中草藥資料整理自《香港中草藥》第 1–8 冊（莊兆祥、李甯漢主編，香港商務印書館），僅供植物辨識與傳統文獻參考，切勿自行採藥服用。')}
+        </div>
       </div>
     </section>
   `;

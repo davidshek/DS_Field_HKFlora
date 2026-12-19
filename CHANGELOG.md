@@ -5,6 +5,22 @@
 
 ---
 
+## v3.10.0 (2026-12-20) — Phase 13：《香港有毒植物圖鑑》（117 篇）× 《香港中草藥》第 1–8 冊全套（793 篇）
+### 新增與優化
+1. **《Atlas of Poisonous Plants in Hong Kong》（醫管局毒理學參考化驗室，2018）雙語無損解析與整合**（`scripts/hk_poison_plants_parser.py` → 併入 `app/data/vault_hktrees.enc`）：
+   - 唯讀解析 `Reference/Atlas of Poisonous Plants in Hong Kong.pdf`（1,074 頁雙語向量 PDF），完整無損收錄全書 **117 篇**專論（**115 種香港有毒植物** ＋ **2 種附錄本地毒菇**：*Amanita farinosa* 小托柄鵝膏菌、*Chlorophyllum molybdites* 綠褶菇；含 21 宗本地醫管局化驗室中毒個案、99 篇化驗分析、100 篇藥用說明，0 亂碼）。
+   - **詳情頁雙語專卡與快捷篩選**：
+     - 解鎖後於對應物種詳情頁顯示可摺疊 **`☠️ 香港有毒植物（醫管局毒理圖鑑）`** 專卡，提供 `繁體中文` ｜ `English` ｜ `中英對照` 即時切換，預設完整展開全部欄位（學名／別名、有毒部位、主要毒素、中毒機理、臨床表徵、治療原則、醫管局真實案例、藥用與防範、**化驗分析**及醫管局原書免責聲明）。
+     - 同步為 11 種未載於原香港名錄的物種（含 2 種本地毒菇）建立完整物種詳情頁；列表與同屬區顯示 `☠️ 有毒` ／ `🍄 本地毒菇` 醒目標章，`香港分類` 新增 **`☠️ 有毒植物 (117)`** 一鍵篩選。
+2. **《香港中草藥》第 1–8 冊全套本機 OCR 與雙語專卡整合**（`scripts/hk_herbs_ocr_parser.py` → 併入 `app/data/vault_hktrees.enc`）：
+   - 以 4 執行緒本機 Windows WinRT OCR 完成商務印書館《香港中草藥》第 1–8 冊全套掃描頁辨識並永久快取（`.gitignore` 忽略，日後重建僅需 ~0.4 秒），結構化收錄 **793 篇香港中草藥條目（涵蓋 790 個獨特物種：740 種成功配對既有香港植物 ＋ 50 種新補物種）**，保留雙語對照、別名、生長環境、採集加工、性味功能、主治用法、**附方方例（617 篇）**與右頁形態辨識簡介（790 篇）。
+   - 解鎖後於對應物種詳情頁顯示可摺疊 **`🌿 香港中草藥（第 1–8 冊）`** 專卡（支援 `繁體中文` ｜ `English` ｜ `中英對照` 即時切換與參考免責聲明）；列表與同屬區顯示 `🌿 中草藥` 標章，`香港分類` 新增 **`🌿 香港中草藥`** 一鍵篩選。
+3. **快取、設定與安全驗證**（`app/sw.js`、`app/js/store.js`、`app/js/views/browseView.js`、`app/js/views/detailView.js`、`app/js/views/traitKeyView.js`、`app/js/views/notebookView.js`、`scripts/verify_data.py`）：
+   - 兩套香港專著全數併入既有加密庫 `app/data/vault_hktrees.enc`（1,042.1 KB），未新增額外 `.enc` 檔；公開版 JSON 維持零洩漏（263 科／1,433 屬／3,348 種不變）。
+   - Service Worker 升版至 `hk-flora-v17`；`⚙ 設定` 統計清單同步補齊有毒植物與香港中草藥數量。
+
+---
+
 ## v3.9.0 (2026-12-17) — Phase 12：聖經植物詞典 × 《Botany for Gardeners》植物課堂 × 《香港有趣植物》第 1–2 冊生態故事
 ### 新增與優化
 1. **《A Dictionary of Bible Plants》聖經植物詞典完整整合**（`scripts/bible_plants_parser.py` → 併入 `app/data/vault_latin_dict.enc`）：

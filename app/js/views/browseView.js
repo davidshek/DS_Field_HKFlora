@@ -35,6 +35,8 @@ const ui = {
   protectedOnly: false,
   fernOnly: false,
   knownOnly: false,
+  poisonOnly: false,
+  herbOnly: false,
   flowerMonth: 0,    // 0 = all, 1..12
   fruitMonth: 0,     // 0 = all, 1..12
   apgFilter: '',     // Exact APG IV family filter when drilled down from comparison table
@@ -47,6 +49,8 @@ function srcBadge(src, isHK) {
   if (src === 'both') return `<span class="badge badge-both">中英對照</span>`;
   if (src === 'kfbg') return `<span class="badge badge-fern">🌿 香港蕨類誌</span>`;
   if (src === 'hktree') return `<span class="badge badge-native">🌳 觀賞樹木彙編</span>`;
+  if (src === 'poison') return `<span class="badge badge-poison">☠️ 毒理圖鑑</span>`;
+  if (src === 'hkherb') return `<span class="badge badge-herb">🌿 香港中草藥</span>`;
   if (src === 'cn') return `<span class="badge badge-sz">🇨🇳 全國科屬</span>`;
   if (isHK) return `<span class="badge badge-hk">僅香港英誌</span>`;
   return `<span class="badge badge-sz">僅深圳中誌</span>`;
@@ -86,6 +90,14 @@ export async function renderBrowseView(root, params) {
     }
     if (params.get('q')) {
       ui.query = params.get('q');
+    }
+    if (params.get('poison') === '1' && isVaultUnlocked()) {
+      ui.rank = 'species';
+      ui.poisonOnly = true;
+    }
+    if (params.get('herb') === '1' && isVaultUnlocked()) {
+      ui.rank = 'species';
+      ui.herbOnly = true;
     }
   }
 
@@ -154,6 +166,8 @@ export async function renderBrowseView(root, params) {
             <button type="button" class="pill ${ui.protectedOnly ? 'active' : ''}" data-filter="protected">⚖️ 法例保護 (Cap 96/586)</button>
             <button type="button" class="pill ${ui.fernOnly ? 'active' : ''}" data-filter="fern">🌿 蕨類</button>
             <button type="button" class="pill ${ui.knownOnly ? 'active' : ''}" data-filter="known">🎓 已認得</button>
+            ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.poisonOnly ? 'active' : ''}" data-filter="poison">☠️ 有毒植物 (${state.species.filter((s) => s.isPoison).length})</button>` : ''}
+            ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.herbOnly ? 'active' : ''}" data-filter="herb">🌿 香港中草藥 (${state.species.filter((s) => s.isHerb).length})</button>` : ''}
             <button type="button" class="pill ${ui.flowerMonth === curMonth ? 'active' : ''}" data-filter="curFlowerMonth">🌸 本月開花 (${curMonth}月)</button>
             <select id="browse-month" class="pill" aria-label="篩選開花月份">
               <option value="0" ${ui.flowerMonth === 0 ? 'selected' : ''}>全部花期</option>
@@ -251,6 +265,8 @@ export async function renderBrowseView(root, params) {
     else if (f === 'protected') ui.protectedOnly = !ui.protectedOnly;
     else if (f === 'fern') ui.fernOnly = !ui.fernOnly;
     else if (f === 'known') ui.knownOnly = !ui.knownOnly;
+    else if (f === 'poison') ui.poisonOnly = !ui.poisonOnly;
+    else if (f === 'herb') ui.herbOnly = !ui.herbOnly;
     else if (f === 'curFlowerMonth') ui.flowerMonth = ui.flowerMonth === curMonth ? 0 : curMonth;
     else if (f === 'curFruitMonth') ui.fruitMonth = ui.fruitMonth === curMonth ? 0 : curMonth;
     ui.limit = 60;
@@ -474,6 +490,8 @@ function renderResults(root) {
       if (ui.protectedOnly && !s.c96 && !s.c586) return false;
       if (ui.fernOnly && !s.fern) return false;
       if (ui.knownOnly && !isKnown(s.id)) return false;
+      if (ui.poisonOnly && (!isVaultUnlocked() || !s.isPoison)) return false;
+      if (ui.herbOnly && (!isVaultUnlocked() || !s.isHerb)) return false;
       if (ui.flowerMonth && !(s.fl && s.fl.includes(ui.flowerMonth))) return false;
       if (ui.fruitMonth && !(s.fr && s.fr.includes(ui.fruitMonth))) return false;
       if (ui.apgFilter && (s.apg || '').toLowerCase() !== ui.apgFilter.toLowerCase()) return false;
@@ -485,6 +503,8 @@ function renderResults(root) {
   const rankLabel = ui.rank === 'family' ? '科' : ui.rank === 'genus' ? '屬' : '種';
   const scopeLabel = hkOnly ? '香港' : (isVaultUnlocked() && ui.rank !== 'species' ? '港深／全國' : '港深');
   const activeDesc = [];
+  if (isVaultUnlocked() && ui.poisonOnly) activeDesc.push('☠️ 有毒植物');
+  if (isVaultUnlocked() && ui.herbOnly) activeDesc.push('🌿 香港中草藥');
   if (ui.flowerMonth) activeDesc.push(`🌸 ${ui.flowerMonth}月開花`);
   if (ui.fruitMonth) activeDesc.push(`🍒 ${ui.fruitMonth}月結果`);
   if (ui.apgFilter) activeDesc.push(`APG IV: ${ui.apgFilter}`);
@@ -583,6 +603,8 @@ function renderResults(root) {
           ${item.c96 ? `<span class="badge badge-protected">Cap 96</span>` : ''}
           ${item.c586 ? `<span class="badge badge-protected">Cap 586</span>` : ''}
           ${item.fern ? `<span class="badge badge-fern">蕨類${unlocked && item.kfbgNo ? ` · KFBG ${esc(item.kfbgNo)}` : ''}</span>` : ''}
+          ${unlocked && item.isFungus ? `<span class="badge badge-poison">🍄 本地毒菇</span>` : (unlocked && item.isPoison ? `<span class="badge badge-poison" title="收錄於醫管局《香港有毒植物圖鑑》">☠️ 有毒</span>` : '')}
+          ${unlocked && item.isHerb ? `<span class="badge badge-herb" title="收錄於《香港中草藥》第 1–8 冊">🌿 中草藥</span>` : ''}
           ${unlocked && item.hasHkTree && item.src !== 'hktree' ? `<span class="badge badge-native" title="收錄於《香港觀賞樹木彙編》">🌳 觀賞樹木</span>` : ''}
           ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
           ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
