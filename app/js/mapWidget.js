@@ -92,10 +92,15 @@ export class HKMapWidget {
     this.zoom = opts.zoom ?? 11;
     this.layer = opts.layer || (navigator.onLine ? 'hk' : 'offline');
     this.markers = opts.markers || []; // [{ id, lat, lng, label, color, data }]
+    this.polygons = opts.polygons || [];   // [{ id, rings, bb, fill, stroke, data }]
+    this.polylines = opts.polylines || []; // [{ id, lines, bb, color, width, dash, highlight, data }]
+    this.poiDots = opts.poiDots || [];     // [{ id, lat, lng, color, r, minZoom, label, highlight, shape, data }]
     this.pickMode = !!opts.pickMode;
     this.picked = opts.picked || null; // { lat, lng }
     this.onPick = opts.onPick || null;
     this.onMarkerClick = opts.onMarkerClick || null;
+    this.onFeatureClick = opts.onFeatureClick || null;
+    this.onViewportIdle = opts.onViewportIdle || null;
     this.onGpsUpdate = opts.onGpsUpdate || null;
     this.onGpsError = opts.onGpsError || null;
     this.onGpsStateChange = opts.onGpsStateChange || null;
@@ -103,6 +108,7 @@ export class HKMapWidget {
     this._dragging = false;
     this._moved = false;
     this._pinchDist = null;
+    this._idleTimer = null;
     this.userPos = null;       // { lat, lng, accuracy, heading, ts }
     this._gpsMode = 'off';     // 'off' | 'locating' | 'follow' | 'passive'
     this._watchId = null;
@@ -218,19 +224,71 @@ export class HKMapWidget {
   }
 
   setZoom(z) {
-    this.zoom = Math.max(9, Math.min(17, Math.round(z)));
+    this.zoom = Math.max(9, Math.min(18, Math.round(z)));
     this.render();
+    this._scheduleIdle();
   }
 
   setCenter(lat, lng, zoom) {
     this.center = { lat, lng };
-    if (typeof zoom === 'number') this.zoom = Math.max(9, Math.min(17, zoom));
+    if (typeof zoom === 'number') this.zoom = Math.max(9, Math.min(18, zoom));
     this.render();
+    this._scheduleIdle();
   }
 
   setMarkers(markers) {
     this.markers = markers || [];
     this.render();
+  }
+
+  setPolygons(polygons) {
+    this.polygons = polygons || [];
+    this.render();
+  }
+
+  setPolylines(polylines) {
+    this.polylines = polylines || [];
+    this.render();
+  }
+
+  setPoiDots(poiDots) {
+    this.poiDots = poiDots || [];
+    this.render();
+  }
+
+  getBounds() {
+    const tl = this._screenToLatLng(0, 0);
+    const br = this._screenToLatLng(this.w || 400, this.h || 400);
+    return {
+      minLat: Math.min(tl.lat, br.lat),
+      maxLat: Math.max(tl.lat, br.lat),
+      minLng: Math.min(tl.lng, br.lng),
+      maxLng: Math.max(tl.lng, br.lng),
+      zoom: this.zoom,
+    };
+  }
+
+  fitBounds(bb, maxZoom = 15) {
+    if (!Array.isArray(bb) || bb.length < 4) return;
+    const [minLat, minLng, maxLat, maxLng] = bb;
+    const lat = (minLat + maxLat) / 2;
+    const lng = (minLng + maxLng) / 2;
+    const span = Math.max(maxLat - minLat, maxLng - minLng, 0.004);
+    let z = 11;
+    if (span < 0.008) z = 16;
+    else if (span < 0.018) z = 15;
+    else if (span < 0.04) z = 14;
+    else if (span < 0.08) z = 13;
+    else if (span < 0.18) z = 12;
+    this.setCenter(lat, lng, Math.min(maxZoom, z));
+  }
+
+  _scheduleIdle() {
+    if (!this.onViewportIdle) return;
+    clearTimeout(this._idleTimer);
+    this._idleTimer = setTimeout(() => {
+      if (this.onViewportIdle) this.onViewportIdle(this.getBounds());
+    }, 420);
   }
 
   setPicked(lat, lng) {
@@ -419,6 +477,8 @@ export class HKMapWidget {
       if (!this._moved) {
         const rect = this.canvas.getBoundingClientRect();
         this._handleTap(clientX - rect.left, clientY - rect.top);
+      } else {
+        this._scheduleIdle();
       }
     };
 
@@ -472,7 +532,7 @@ export class HKMapWidget {
   }
 
   _handleTap(sx, sy) {
-    // Check marker hits first
+    // 1. Check personal sighting pin markers first
     if (this.onMarkerClick && this.markers.length) {
       let best = null;
       let bestDist = 26;
@@ -490,6 +550,72 @@ export class HKMapWidget {
         return;
       }
     }
+
+    // 2. Check vector POI dots, polylines, and habitat polygons (v3.14.0)
+    if (this.onFeatureClick) {
+      if (this.poiDots.length) {
+        let bestDot = null;
+        let bestD = 18;
+        for (const dot of this.poiDots) {
+          if (this.zoom < (dot.minZoom || 9)) continue;
+          const p = this._latLngToScreen(dot.lat, dot.lng);
+          if (p.x < -20 || p.x > this.w + 20 || p.y < -20 || p.y > this.h + 20) continue;
+          const d = Math.hypot(sx - p.x, sy - p.y);
+          if (d < bestD) {
+            bestD = d;
+            bestDot = dot;
+          }
+        }
+        if (bestDot) {
+          this.onFeatureClick('poi', bestDot);
+          return;
+        }
+      }
+
+      if (this.polylines.length) {
+        let bestLine = null;
+        let bestDist = 11;
+        const tapLL = this._screenToLatLng(sx, sy);
+        for (const pl of this.polylines) {
+          const bb = pl.bb;
+          if (bb && (tapLL.lat < bb[0] - 0.02 || tapLL.lat > bb[2] + 0.02 || tapLL.lng < bb[1] - 0.02 || tapLL.lng > bb[3] + 0.02)) {
+            continue;
+          }
+          for (const seg of pl.lines || []) {
+            for (let i = 1; i < seg.length; i++) {
+              const p1 = this._latLngToScreen(seg[i - 1][0], seg[i - 1][1]);
+              const p2 = this._latLngToScreen(seg[i][0], seg[i][1]);
+              const d = _distToSegment(sx, sy, p1.x, p1.y, p2.x, p2.y);
+              if (d < bestDist) {
+                bestDist = d;
+                bestLine = pl;
+              }
+            }
+          }
+        }
+        if (bestLine) {
+          this.onFeatureClick('polyline', bestLine);
+          return;
+        }
+      }
+
+      if (this.polygons.length) {
+        const tapLL = this._screenToLatLng(sx, sy);
+        for (const pg of this.polygons) {
+          const bb = pg.bb;
+          if (bb && (tapLL.lat < bb[0] || tapLL.lat > bb[2] || tapLL.lng < bb[1] || tapLL.lng > bb[3])) {
+            continue;
+          }
+          for (const ring of pg.rings || []) {
+            if (_pointInRing(tapLL.lat, tapLL.lng, ring)) {
+              this.onFeatureClick('polygon', pg);
+              return;
+            }
+          }
+        }
+      }
+    }
+
     if (this.pickMode) {
       const ll = this._screenToLatLng(sx, sy);
       this.picked = {
@@ -671,11 +797,134 @@ export class HKMapWidget {
     ctx.restore();
   }
 
+  _drawVectorOverlays(ctx) {
+    const vp = this.getBounds();
+    const padLat = (vp.maxLat - vp.minLat) * 0.08;
+    const padLng = (vp.maxLng - vp.minLng) * 0.08;
+    const vMinLa = vp.minLat - padLat;
+    const vMaxLa = vp.maxLat + padLat;
+    const vMinLn = vp.minLng - padLng;
+    const vMaxLn = vp.maxLng + padLng;
+
+    // 1. Polygons (Terrestrial Habitat Map)
+    if (this.polygons.length) {
+      ctx.save();
+      for (const pg of this.polygons) {
+        const bb = pg.bb;
+        if (bb && (bb[2] < vMinLa || bb[0] > vMaxLa || bb[3] < vMinLn || bb[1] > vMaxLn)) continue;
+        ctx.fillStyle = pg.fill || 'rgba(45, 138, 86, 0.28)';
+        ctx.strokeStyle = pg.stroke || 'rgba(30, 77, 59, 0.45)';
+        ctx.lineWidth = this.zoom >= 13 ? 1 : 0.6;
+        for (const ring of pg.rings || []) {
+          if (ring.length < 3) continue;
+          ctx.beginPath();
+          for (let i = 0; i < ring.length; i++) {
+            const p = this._latLngToScreen(ring[i][0], ring[i][1]);
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.closePath();
+          ctx.fill();
+          if (this.zoom >= 12) ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Polylines (Hiking Trails, Geopark Routes, Eco Streams, MTB, Closed Trails)
+    if (this.polylines.length) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (const pl of this.polylines) {
+        const bb = pl.bb;
+        if (bb && (bb[2] < vMinLa || bb[0] > vMaxLa || bb[3] < vMinLn || bb[1] > vMaxLn)) continue;
+        const w = (pl.width || 2.5) + (pl.highlight ? 2.5 : 0);
+        // Subtle white halo for trail readability over topographic basemap
+        ctx.setLineDash([]);
+        ctx.strokeStyle = pl.highlight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = w + 2.2;
+        for (const seg of pl.lines || []) {
+          if (seg.length < 2) continue;
+          ctx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            const p = this._latLngToScreen(seg[i][0], seg[i][1]);
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+        // Main colored stroke
+        ctx.strokeStyle = pl.color || '#C2410C';
+        ctx.lineWidth = w;
+        if (pl.dash) ctx.setLineDash(pl.dash);
+        for (const seg of pl.lines || []) {
+          if (seg.length < 2) continue;
+          ctx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            const p = this._latLngToScreen(seg[i][0], seg[i][1]);
+            if (i === 0) ctx.moveTo(p.x, p.y);
+            else ctx.lineTo(p.x, p.y);
+          }
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 3. POI Dots (Tree Walks, OVT, Distance Posts, Facilities, Live Trees)
+    if (this.poiDots.length) {
+      ctx.save();
+      const labelGrid = new Set();
+      for (const dot of this.poiDots) {
+        if (this.zoom < (dot.minZoom || 9)) continue;
+        if (dot.lat < vMinLa || dot.lat > vMaxLa || dot.lng < vMinLn || dot.lng > vMaxLn) continue;
+        const p = this._latLngToScreen(dot.lat, dot.lng);
+        const r = (dot.r || 5) + (dot.highlight ? 3.5 : 0);
+        ctx.fillStyle = dot.color || '#15803D';
+        ctx.strokeStyle = dot.highlight ? '#F59E0B' : '#FFFFFF';
+        ctx.lineWidth = dot.highlight ? 2.6 : 1.6;
+        ctx.beginPath();
+        if (dot.shape === 'diamond') {
+          ctx.moveTo(p.x, p.y - r - 1);
+          ctx.lineTo(p.x + r + 1, p.y);
+          ctx.lineTo(p.x, p.y + r + 1);
+          ctx.lineTo(p.x - r - 1, p.y);
+          ctx.closePath();
+        } else if (dot.shape === 'square') {
+          ctx.rect(p.x - r, p.y - r, r * 2, r * 2);
+        } else {
+          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        ctx.stroke();
+
+        // Compact non-overlapping labels when highlighted or zoomed closely
+        const showLbl = dot.label && (dot.highlight || (this.zoom >= 15 && dot.label.length <= 16));
+        if (showLbl) {
+          const gk = `${Math.floor(p.x / 85)},${Math.floor(p.y / 22)}`;
+          if (dot.highlight || !labelGrid.has(gk)) {
+            labelGrid.add(gk);
+            ctx.font = dot.highlight ? '700 11px sans-serif' : '600 10px sans-serif';
+            const tw = ctx.measureText(dot.label).width;
+            ctx.fillStyle = dot.highlight ? 'rgba(20, 34, 28, 0.9)' : 'rgba(255, 253, 249, 0.88)';
+            ctx.fillRect(p.x - tw / 2 - 4, p.y - r - 18, tw + 8, 15);
+            ctx.fillStyle = dot.highlight ? '#FFFDF9' : '#1A2420';
+            ctx.textAlign = 'center';
+            ctx.fillText(dot.label, p.x, p.y - r - 7);
+          }
+        }
+      }
+      ctx.restore();
+    }
+  }
+
   render() {
     if (!this.ctx) return;
     const ctx = this.ctx;
     this._drawOfflineHK(ctx);
     this._drawTiles(ctx);
+    this._drawVectorOverlays(ctx);
     this._drawUserLocation(ctx);
 
     for (const m of this.markers) {
@@ -692,7 +941,28 @@ export class HKMapWidget {
   }
 
   destroy() {
+    clearTimeout(this._idleTimer);
     this.stopGpsTracking(true);
     if (this._ro) this._ro.disconnect();
   }
+}
+
+function _distToSegment(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function _pointInRing(lat, lng, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    const intersect = ((yi > lng) !== (yj > lng)) && (lat < ((xj - xi) * (lng - yi)) / (yj - yi + 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
 }

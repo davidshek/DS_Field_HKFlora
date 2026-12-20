@@ -11,9 +11,11 @@ import {
   esc,
   exportUserBackup,
   FIELD_NOTE_CATEGORIES,
+  findNearestOutdoorLandmark,
   getAllPhotographedTaxonKeys,
   getAllTagStats,
   getEffectivePhotoRecord,
+  getHkOutdoor,
   getTaxonTags,
   importUserBackup,
   isVaultUnlocked,
@@ -133,6 +135,7 @@ export function openSightingModal(initial = {}, onSaved = null) {
           <div class="field">
             <label for="sg-place">地點名稱（山徑／郊野公園）</label>
             <input id="sg-place" type="text" value="${esc(draft.place)}" placeholder="例如：大帽山扶輪公園、龍脊步道" />
+            <div id="sg-near-landmark" style="margin-top:5px;"></div>
           </div>
           <div class="field">
             <label for="sg-date">發現日期</label>
@@ -165,6 +168,29 @@ export function openSightingModal(initial = {}, onSaved = null) {
       </form>
     `;
 
+    const updateNearestLandmarkHint = async (lat, lng) => {
+      const slot = body.querySelector('#sg-near-landmark');
+      if (!slot || !isVaultUnlocked() || lat == null || lng == null || Number.isNaN(lat) || Number.isNaN(lng)) return;
+      try {
+        if (!state.hkOutdoor) await getHkOutdoor();
+        const hit = findNearestOutdoorLandmark(lat, lng, 900);
+        if (!hit || !slot.isConnected) {
+          if (slot.isConnected) slot.innerHTML = '';
+          return;
+        }
+        slot.innerHTML = `
+          <button type="button" class="example-chip" id="sg-apply-near" style="font-size:0.76rem; color:var(--primary); border-color:var(--primary);">
+            📍 鄰近：${esc(hit.label)}（${hit.distM}m）· 一鍵填入
+          </button>`;
+        slot.querySelector('#sg-apply-near')?.addEventListener('click', () => {
+          draft.place = hit.label;
+          const placeEl = body.querySelector('#sg-place');
+          if (placeEl) placeEl.value = hit.label;
+          showToast(`已自動填入地點：${hit.label}`, 1600);
+        });
+      } catch (_) {}
+    };
+
     const mapHost = body.querySelector('#sg-picker-map');
     if (pickerMap) pickerMap.destroy();
     pickerMap = new HKMapWidget(mapHost, {
@@ -180,14 +206,21 @@ export function openSightingModal(initial = {}, onSaved = null) {
         body.querySelector('#sg-lat').value = lat;
         body.querySelector('#sg-lng').value = lng;
         showToast(`已選定地圖位置：${lat.toFixed(5)}, ${lng.toFixed(5)}`, 1600);
+        updateNearestLandmarkHint(lat, lng);
       },
       onGpsError: (msg) => showToast(msg, 3400),
       onGpsStateChange: (mode, pos) => {
         if (mode === 'locating') showToast('📡 正在定位現時位置（行山無網亦可用手機 GPS）…', 1800);
-        else if (mode === 'follow' && pos) showToast(`🎯 GPS 實時定位成功（±${Math.round(pos.accuracy)}m）`, 2000);
+        else if (mode === 'follow' && pos) {
+          showToast(`🎯 GPS 實時定位成功（±${Math.round(pos.accuracy)}m）`, 2000);
+          updateNearestLandmarkHint(pos.lat, pos.lng);
+        }
         else if (mode === 'off') showToast('已停止實時 GPS 定位追蹤', 1500);
       },
     });
+    if (draft.lat != null && draft.lng != null) {
+      updateNearestLandmarkHint(draft.lat, draft.lng);
+    }
 
     body.querySelectorAll('[data-sg-shot]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -292,6 +325,7 @@ export function openSightingModal(initial = {}, onSaved = null) {
           body.querySelector('#sg-lng').value = draft.lng;
           pickerMap.setPicked(draft.lat, draft.lng);
           pickerMap.setCenter(draft.lat, draft.lng, 15);
+          updateNearestLandmarkHint(draft.lat, draft.lng);
           showToast(`GPS 定位成功（精準度 ±${Math.round(pos.coords.accuracy)}m）`);
         },
         () => showToast('無法取得定位，請檢查瀏覽器位置權限或直接點地圖落釘'),
@@ -1508,7 +1542,10 @@ function renderMapTab(body, root) {
   body.innerHTML = `
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:10px;">
       <span style="font-size:0.84rem; color:var(--ink-2);">共顯示 <strong>${filtered.length}</strong> 個植物座標標記點</span>
-      <span style="font-size:0.8rem; color:var(--ink-3);">按右上角 <strong>🎯</strong> 開／關實時 GPS 定位 · 點擊標記睇相片與導航</span>
+      <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+        ${isVaultUnlocked() ? `<a href="#/map" class="btn btn-sm btn-primary">🗺️ 開啟全港 29 圖層郊野與樹木地圖 →</a>` : ''}
+        <span style="font-size:0.8rem; color:var(--ink-3);">按右上角 <strong>🎯</strong> 開／關實時 GPS 定位</span>
+      </div>
     </div>
     <div id="hk-main-map"></div>
     ${!filtered.length ? `

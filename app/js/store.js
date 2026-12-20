@@ -63,6 +63,8 @@ export const state = {
   hkNaturalist: null,
   hkClassics: null,
   kubitzki: null,
+  hkOutdoor: null,
+  hkHabitat: null,
   mabberley: null,
   mabByKey: null,
   mabAuthorByKey: null,
@@ -90,6 +92,7 @@ export const state = {
     keyLangMode: 'both',       // 'both' | 'en' | 'zh'
     compareDetailLang: 'both', // 'both' | 'zh' | 'en'
     collapsedSections: {},     // { sectionKey: true } — default expanded (false)
+    mapLayers: { sightings: true }, // v3.14.0: All 29 gov layers default OFF; user toggles persisted
     offlinePack: { version: '', at: 0, total: 0 },
   },
   bookmarks: {},          // { 'species:S_HK_7924': { rank, id, ts } }
@@ -1376,6 +1379,142 @@ export function lookupKubitzkiForTaxon(rank, id) {
   if (!rec) return null;
   const vm = kb.volMeta?.[String(rec.v)] || null;
   return { rec, volMeta: vm, source: kb.source || '' };
+}
+
+let _hkOutdoorPromise = null;
+let _hkHabitatPromise = null;
+
+/** v3.14.0: Lazy-decrypt 24 offline HK Outdoor, Trail, Tree Walk & OVT datasets (vault_hk_outdoor.enc) */
+export async function getHkOutdoor() {
+  if (!isVaultUnlocked()) return null;
+  if (state.hkOutdoor) return state.hkOutdoor;
+  if (!_hkOutdoorPromise) {
+    _hkOutdoorPromise = decryptVaultAsset('./data/vault_hk_outdoor.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        state.hkOutdoor = raw;
+        return raw;
+      })
+      .finally(() => {
+        _hkOutdoorPromise = null;
+      });
+  }
+  return _hkOutdoorPromise;
+}
+
+/** v3.14.0: On-demand lazy-decrypt offline Territory-wide Terrestrial Habitat Map (vault_hk_habitat.enc) */
+export async function getHkHabitat() {
+  if (!isVaultUnlocked()) return null;
+  if (state.hkHabitat) return state.hkHabitat;
+  if (!_hkHabitatPromise) {
+    _hkHabitatPromise = decryptVaultAsset('./data/vault_hk_habitat.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        state.hkHabitat = raw;
+        return raw;
+      })
+      .finally(() => {
+        _hkHabitatPromise = null;
+      });
+  }
+  return _hkHabitatPromise;
+}
+
+/** Instant 0-latency lookup of AFCD Tree Walk panels for a species (from vault_kfbg.enc). */
+export function getTreeWalkPanelsForSpecies(spId) {
+  if (!isVaultUnlocked() || !spId) return [];
+  return state.vaultKfbg?.treeWalkBySp?.[spId] || [];
+}
+
+/** Instant 0-latency lookup of DEVB Old & Valuable Trees / Stonewall Trees for a species (from vault_kfbg.enc). */
+export function getOvtTreesForSpecies(spId) {
+  if (!isVaultUnlocked() || !spId) return [];
+  return state.vaultKfbg?.ovtBySp?.[spId] || [];
+}
+
+/** Match an arbitrary live tree's scientific or Chinese name to an HK Flora species record. */
+export function matchSpeciesBySciOrZh(sciRaw, zhRaw) {
+  const bi = String(sciRaw || '').replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
+  if (bi && bi.length >= 5) {
+    const exact = state.species.find((s) => (s.sShort || s.sci || '').toLowerCase().startsWith(bi));
+    if (exact) return exact;
+  }
+  const zhTokens = String(zhRaw || '').split(/[、,，/；;\s（）()]+/).map((x) => x.trim()).filter((x) => x.length >= 2);
+  for (const zt of zhTokens) {
+    const hit = state.species.find((s) => s.hk && (s.zhHK === zt || (s.zhHK && s.zhHK.split(/[、,，/]+/).includes(zt))));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Haversine distance in meters between two WGS84 points. */
+export function haversineMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLng = ((lng2 - lng1) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Find the nearest official HK hiking trail, distance post, or country park to a GPS point
+ * (used in Sighting Editor auto-suggest place name!).
+ */
+export async function findNearestOutdoorLandmark(lat, lng) {
+  if (!isVaultUnlocked() || typeof lat !== 'number' || typeof lng !== 'number') return null;
+  const od = await getHkOutdoor();
+  if (!od) return null;
+
+  let bestTrail = null;
+  let bestTrailDist = 350; // within 350m
+  for (const tr of od.polylines?.hiking_trails || []) {
+    const bb = tr.bb;
+    if (bb && (lat < bb[0] - 0.005 || lat > bb[2] + 0.005 || lng < bb[1] - 0.005 || lng > bb[3] + 0.005)) continue;
+    for (const seg of tr.pts || []) {
+      for (let i = 0; i < seg.length; i++) {
+        const d = haversineMeters(lat, lng, seg[i][0], seg[i][1]);
+        if (d < bestTrailDist) {
+          bestTrailDist = d;
+          bestTrail = tr;
+        }
+      }
+    }
+  }
+
+  let bestPost = null;
+  let bestPostDist = 250; // within 250m
+  for (const dp of od.points?.distance_posts || []) {
+    if (Math.abs(dp.lat - lat) > 0.004 || Math.abs(dp.lng - lng) > 0.004) continue;
+    const d = haversineMeters(lat, lng, dp.lat, dp.lng);
+    if (d < bestPostDist) {
+      bestPostDist = d;
+      bestPost = dp;
+    }
+  }
+
+  let bestPark = null;
+  let bestParkDist = 2500;
+  for (const pk of [...(od.points?.parks_lcsd || []), ...(od.points?.country_parks || [])]) {
+    if (Math.abs(pk.lat - lat) > 0.03 || Math.abs(pk.lng - lng) > 0.03) continue;
+    const d = haversineMeters(lat, lng, pk.lat, pk.lng);
+    if (d < bestParkDist) {
+      bestParkDist = d;
+      bestPark = pk;
+    }
+  }
+
+  if (!bestTrail && !bestPost && !bestPark) return null;
+  const parts = [];
+  if (bestTrail) parts.push(bestTrail.t);
+  else if (bestPark) parts.push(bestPark.t);
+  if (bestPost) parts.push(`標距柱 ${bestPost.t}`);
+  return {
+    suggestedPlace: parts.join(' · '),
+    trail: bestTrail ? { name: bestTrail.t, dist: Math.round(bestTrailDist) } : null,
+    post: bestPost ? { name: bestPost.t, dist: Math.round(bestPostDist) } : null,
+    park: bestPark ? { name: bestPark.t, dist: Math.round(bestParkDist) } : null,
+  };
 }
 
 export async function getTopKeys() {

@@ -22,16 +22,19 @@ import {
   getHkFunStories,
   getHkHerbInfo,
   getHkNaturalist,
+  getHkOutdoor,
   getHkPoisonInfo,
   getHkTreeGuide,
   getHkTreeOmnibus,
   getKubitzki,
   getLatinDict,
   getMabberleyDict,
+  getOvtTreesForSpecies,
   getSightingsForTaxon,
   getSpeciesDetail,
   getTaxonNote,
   getTaxonTags,
+  getTreeWalkPanelsForSpecies,
   isBookmarked,
   isInCompare,
   isKnown,
@@ -65,6 +68,7 @@ import { openLightbox, openSightingModal } from './notebookView.js';
 import { openTagModal } from '../tagModal.js';
 import { LATIN_SOURCE_META, openDictModal, renderBiblePlantCard } from '../dictModal.js';
 import { HKNAT_TOPIC_META } from './botanyView.js';
+import { querySpeciesInHkTreeApis } from '../hkTreeApi.js';
 
 const ORGAN_META = [
   { id: 'habit', zh: '習性與整體', en: 'Habit' },
@@ -272,6 +276,7 @@ export async function renderDetailView(root, rank, id, params) {
   const bibleCardHtml = vaultOpen ? renderBibleCard(rank, etymSci, rank === 'family' ? id : '', regKey) : '';
   const hkNatCardHtml = vaultOpen ? renderHkNatCard(rank, id, regKey) : '';
   const hkClassicsHtml = vaultOpen ? renderHkClassicsCard(rank, id, detail, isFernTaxon, regKey) : '';
+  const hkTreeLocHtml = (vaultOpen && rank === 'species') ? renderHkTreeLocationsCard(id, detail, regKey) : '';
   const photoHtml = renderPhotoChecklistCard(rank, id, photoRec, regKey);
   const illusHtml = (detail.illus || detail.illusDesc) ? renderIllusCard(detail, zhTitle, regKey) : '';
   const sightingsHtml = renderSightingsCard(sightings, savedNote, regKey);
@@ -362,6 +367,7 @@ export async function renderDetailView(root, rank, id, params) {
     ${bibleCardHtml}
     ${hkNatCardHtml}
     ${hkClassicsHtml}
+    ${hkTreeLocHtml}
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
@@ -545,6 +551,57 @@ export async function renderDetailView(root, rank, id, params) {
       });
     });
   }
+
+  // v3.14.0: Live 439K HK Official Tree Inventory Query inside Species Detail Page
+  root.querySelector('#btn-query-hk-live-trees')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget;
+    const outEl = root.querySelector('#hk-live-tree-result');
+    if (!outEl) return;
+    btn.disabled = true;
+    const origTxt = btn.textContent;
+    btn.textContent = '⏳ 正在聯網查詢全港 43.9 萬棵官方樹庫…';
+    outEl.hidden = false;
+    outEl.innerHTML = `<div style="font-size:0.82rem; color:var(--ink-3);">⏳ 正在同步查詢漁護署、康文署大型公園、康文署其他場地及路政署 CSDI 開放數據…</div>`;
+    try {
+      const outdoor = state.hkOutdoor || (await getHkOutdoor());
+      const res = await querySpeciesInHkTreeApis(detail.sciShort || detail.sci, zhTitle, outdoor?.hydSpecDomain || null);
+      if (!outEl.isConnected) return;
+      if (!res.totalCount) {
+        outEl.innerHTML = `
+          <div style="font-size:0.83rem; color:var(--ink-2);">
+            未於 4 個政府官方種植樹庫（康文署／漁護署場地／路政署）找到 <em>${esc(detail.sciShort || detail.sci)}</em> 的公開登記紀錄（此物種可能主要分佈於天然郊野林地，而非市區／公園人工種植樹）。
+          </div>`;
+      } else {
+        const deptPills = (res.depts || []).map((s) =>
+          `<span class="badge ${s.count > 0 ? 'badge-both' : 'badge-sz'}">${esc(s.icon)} ${esc(s.label)}：${(s.count || 0).toLocaleString()} 棵${s.error ? ' (逾時)' : ''}</span>`
+        ).join('');
+        const topPlaces = (res.depts || [])
+          .flatMap((d) => (d.places || []).map((p) => ({ ...p, dept: d.dept })))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, 8);
+        outEl.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:7px;">
+            <strong style="color:var(--primary); font-size:0.9rem;">✅ 查獲 ${res.totalCount.toLocaleString()} 棵香港官方登記實地樹木！</strong>
+            <a href="#/map?liveSp=${encodeURIComponent(id)}" class="btn btn-sm btn-primary">🗺️ 在郊野地圖顯示位置 →</a>
+          </div>
+          <div class="pill-bar" style="gap:5px; margin-bottom:7px;">${deptPills}</div>
+          ${topPlaces.length ? `
+            <div style="font-size:0.8rem; color:var(--ink-2); line-height:1.6;">
+              <strong>常見實地賞樹地點：</strong>${topPlaces.map((p) => `${esc(p.loc)} (${p.count})`).join('、')}
+            </div>` : ''}
+        `;
+      }
+    } catch (err) {
+      if (outEl.isConnected) {
+        outEl.innerHTML = `<div style="font-size:0.82rem; color:var(--ochre);">📡 查詢失敗（離線或政府 API 暫時繁忙）：${esc(err?.message || err)}</div>`;
+      }
+    } finally {
+      if (btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = origTxt;
+      }
+    }
+  });
 
   // Chinese Vascular Plant 3-Book + Kubitzki (Vols. 1–15) Unified Switcher (in-place tab swap without scroll jump)
   const bindCnKubEvents = (scopeEl) => {
@@ -2530,6 +2587,85 @@ function renderHkClassicsCard(rank, id, detail, isFernTaxon, regKey) {
       </div>
       <div class="collapsible-body" id="hkclassics-card-body" style="margin-top:10px;">
         <div style="font-size:0.84rem; color:var(--ink-3);">⏳ 正在比對 Bentham (1861) · Dunn &amp; Tutcher (1912) · Edie Ferns (1978)…</div>
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.14.0: HK Real-World Tree Locations Card (Offline Tree Walks + OVT + Live 439K Tree APIs) ----------------
+function renderHkTreeLocationsCard(spId, detail, regKey) {
+  const twList = getTreeWalkPanelsForSpecies(spId);
+  const ovtList = getOvtTreesForSpecies(spId);
+  const pt = String(detail.plantType || '');
+  const isWoodyLike =
+    /喬木|灌木|樹|棕|竹|裸子|木本/.test(pt)
+    || detail.src === 'hktree'
+    || detail.src === 'hkomni'
+    || !!detail.hkTree
+    || !!detail.hkOmnibus;
+
+  // Show for every species with offline Tree Walk / OVT records OR woody/tree plant types
+  if (!twList.length && !ovtList.length && !isWoodyLike) return '';
+
+  const cKey = regKey('sec_hktreeloc');
+  const collapsed = isSectionCollapsed(cKey);
+  const badges = [];
+  if (twList.length) badges.push(`<span class="badge badge-native">🌳 樹木研習徑 ${twList.length} 處</span>`);
+  if (ovtList.length) badges.push(`<span class="badge badge-ochre-soft">🏛️ 古樹名木 ${ovtList.length} 棵</span>`);
+  if (!badges.length) badges.push(`<span class="badge badge-sz">🌲 支援聯網查 43.9 萬棵樹庫</span>`);
+
+  return `
+    <section class="card hk-tree-loc-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🌳 香港實地賞樹位置（樹木研習徑 · 古樹名木 · 官方樹庫）</h3>
+          ${badges.join('')}
+        </div>
+        <div class="pill-bar" style="gap:6px; margin-left:auto;">
+          ${(twList.length || ovtList.length) ? `<a href="#/map?sp=${encodeURIComponent(spId)}" class="btn btn-sm btn-soft" data-no-toggle>🗺️ 在郊野地圖顯示</a>` : ''}
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        ${twList.length ? `
+          <div style="margin-bottom:10px;">
+            <div style="font-weight:700; font-size:0.86rem; color:var(--primary);">🌳 漁護署郊野公園樹木研習徑解說牌（離線即睇 · 共 ${twList.length} 處）</div>
+            <div class="hk-tree-loc-grid">
+              ${twList.slice(0, 10).map((tw) => `
+                <a href="#/map?layer=treewalks&id=${encodeURIComponent(tw.id)}" class="hk-tree-loc-item">
+                  <strong style="font-size:0.85rem; color:var(--primary);">${esc(tw.walk || '樹木研習徑')}${tw.no ? ` #${esc(tw.no)}` : ''}</strong>
+                  <span style="font-size:0.76rem; color:var(--ink-3);">📍 ${tw.lat.toFixed(4)}, ${tw.lng.toFixed(4)} · 點擊跳轉地圖定位 →</span>
+                </a>`).join('')}
+            </div>
+            ${twList.length > 10 ? `<div style="font-size:0.77rem; color:var(--ink-3); margin-top:5px;">尚有 ${twList.length - 10} 處，請按右上角「🗺️ 在郊野地圖顯示」瀏覽全部。</div>` : ''}
+          </div>` : ''}
+
+        ${ovtList.length ? `
+          <div style="margin-bottom:10px;">
+            <div style="font-weight:700; font-size:0.86rem; color:#B45309;">🏛️ 發展局古樹名木及石牆樹（離線即睇 · 共 ${ovtList.length} 棵）</div>
+            <div class="hk-tree-loc-grid">
+              ${ovtList.slice(0, 8).map((ov) => `
+                <a href="#/map?layer=ovt&id=${encodeURIComponent(ov.id)}" class="hk-tree-loc-item">
+                  <strong style="font-size:0.84rem; color:#B45309;">🏛️ ${esc(ov.ref || ov.id)}</strong>
+                  <span style="font-size:0.78rem; color:var(--ink-2);">${esc(ov.loc || '香港')}</span>
+                  ${ov.h || ov.dbh ? `<span style="font-size:0.74rem; color:var(--ink-3);">${ov.h ? `高 ${ov.h}m` : ''}${ov.h && ov.dbh ? ' · ' : ''}${ov.dbh ? `胸徑 ${ov.dbh}mm` : ''}</span>` : ''}
+                </a>`).join('')}
+            </div>
+            ${ovtList.length > 8 ? `<div style="font-size:0.77rem; color:var(--ink-3); margin-top:5px;">尚有 ${ovtList.length - 8} 棵古樹名木，請按右上角「🗺️ 在郊野地圖顯示」一次過在地圖查看。</div>` : ''}
+          </div>` : ''}
+
+        <div class="hk-tree-live-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+            <div style="font-size:0.82rem; color:var(--ink-2);">
+              <strong>🌲 全港 43.9 萬棵政府官方樹木庫實時搜尋</strong><br/>
+              <span style="font-size:0.76rem; color:var(--ink-3);">即時聯網查詢康文署大型公園 (29,874) · 康文署其他場地 (99,420) · 漁護署郊野場地 (7,168) · 路政署路旁樹木 (302,009)</span>
+            </div>
+            <button type="button" id="btn-query-hk-live-trees" class="btn btn-sm btn-primary">📍 聯網查全港實地種植分佈</button>
+          </div>
+          <div id="hk-live-tree-result" hidden style="margin-top:9px; padding-top:9px; border-top:1px solid var(--border);"></div>
+        </div>
       </div>
     </section>
   `;

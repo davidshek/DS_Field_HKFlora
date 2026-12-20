@@ -29,7 +29,7 @@ export function parseRoute(hashStr = window.location.hash) {
       params,
     };
   }
-  const tab = ['browse', 'keys', 'traits', 'glossary', 'botany', 'study', 'notebook'].includes(segs[0])
+  const tab = ['browse', 'keys', 'traits', 'glossary', 'botany', 'map', 'study', 'notebook'].includes(segs[0])
     ? segs[0]
     : 'browse';
   return { name: tab, tab, params };
@@ -86,6 +86,7 @@ export function getBackTarget() {
     else if (r.name === 'keys') label = '返回檢索表';
     else if (r.name === 'glossary') label = '返回術語詞典';
     else if (r.name === 'botany') label = '返回植物課堂';
+    else if (r.name === 'map') label = '返回郊野地圖';
     else if (r.name === 'notebook') label = '返回野外紀錄';
     else if (r.name === 'study') label = '返回閃卡測驗';
     else if (r.name === 'detail') {

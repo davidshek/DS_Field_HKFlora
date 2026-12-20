@@ -148,6 +148,8 @@ def main() -> None:
     print("\n=== v3.5.0 Zero-Leakage Public Bundle & Encrypted Vault Verification ===")
     assert not (DATA_DIR / "botanical_dict.json").exists(), "Plaintext botanical_dict.json must NOT exist in app/data/!"
     assert not (DATA_DIR / "latin_dict.json").exists(), "Plaintext latin_dict.json must NOT exist in app/data/!"
+    assert not (DATA_DIR / "vault_hk_outdoor.json").exists(), "Plaintext vault_hk_outdoor.json must NOT exist!"
+    assert not (DATA_DIR / "vault_hk_habitat.json").exists(), "Plaintext vault_hk_habitat.json must NOT exist!"
     assert "F_monachosoraceae" not in fams, "KFBG-only F_monachosoraceae leaked into public families.json!"
     kfbg_leaks_f = [k for k, v in fams.items() if v.get("zhSrc") == "kfbg"]
     kfbg_leaks_g = [k for k, v in gens.items() if v.get("zhSrc") == "kfbg"]
@@ -208,6 +210,7 @@ def main() -> None:
         for forbidden in (
             '"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編",
             '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"',
+            '"treeWalkBySp"', '"ovtBySp"', '"hydSpecDomain"', "古樹名木及石牆樹",
             "Mabberley's Plant-Book",
             "Dictionary of Bible Plants", "Botany for Gardeners", '"biblePlants"', "香港有趣植物", '"hkFun"',
             "Atlas of Poisonous Plants", "毒理學參考化驗室", '"hkPoison"', "S_POISON_", "Amanita farinosa",
@@ -339,6 +342,34 @@ def main() -> None:
         f"PASS: vault_kubitzki.enc decrypted & verified! "
         f"(15 vols, {kb_st['matchedFamilies']} fams [HK={kb_st['hkFamilies']}, Keys={kb_st['familyKeys']}], "
         f"{kb_st['matchedGenera']} gens [HK={kb_st['hkGenera']}], 0 garbled)"
+    )
+
+    # Verify v3.14.0 HK Outdoor (24 offline layers) & Territory-wide Habitat Map Vaults
+    v_od = decrypt_vault_to_json(DATA_DIR / "vault_hk_outdoor.enc", pw)
+    od_st = v_od.get("stats", {})
+    assert od_st.get("offlineLayers") == 24, f"Expected 24 offline outdoor layers, got {od_st}"
+    assert od_st.get("hikingTrails", 0) >= 160, f"Low hiking trails count: {od_st}"
+    assert od_st.get("treeWalkPanels", 0) >= 200 and od_st.get("treeWalkMatched", 0) >= 200, f"Low tree walk match: {od_st}"
+    assert od_st.get("ovtTotal", 0) >= 700 and od_st.get("ovtMatched", 0) >= 700, f"Low OVT match: {od_st}"
+    assert od_st.get("distancePosts", 0) >= 1000, f"Low distance posts count: {od_st}"
+    assert len(v_od.get("hydSpecDomain", {})) >= 750, f"Low HyD SPEC_TYPE domain count: {len(v_od.get('hydSpecDomain', {}))}"
+    assert len(v_kfbg.get("treeWalkBySp", {})) >= 80, f"Low treeWalkBySp in vault_kfbg: {len(v_kfbg.get('treeWalkBySp', {}))}"
+    assert len(v_kfbg.get("ovtBySp", {})) >= 65, f"Low ovtBySp in vault_kfbg: {len(v_kfbg.get('ovtBySp', {}))}"
+    print(
+        f"PASS: vault_hk_outdoor.enc decrypted & verified! "
+        f"({od_st['offlineLayers']} layers, {od_st['hikingTrails']} trails, {od_st['treeWalkMatched']}/{od_st['treeWalkPanels']} tree walks [{len(v_kfbg['treeWalkBySp'])} spp.], "
+        f"{od_st['ovtMatched']}/{od_st['ovtTotal']} OVT [{len(v_kfbg['ovtBySp'])} spp.], {od_st['distancePosts']} distance posts, {len(v_od['hydSpecDomain'])} HyD codes)"
+    )
+
+    v_hab = decrypt_vault_to_json(DATA_DIR / "vault_hk_habitat.enc", pw)
+    hab_classes = v_hab.get("classes", [])
+    hab_polys = v_hab.get("polygons", [])
+    assert len(hab_classes) >= 14, f"Expected >=14 habitat classes, got {len(hab_classes)}: {hab_classes}"
+    assert len(hab_polys) >= 5000, f"Expected >=5000 habitat polygons, got {len(hab_polys)}"
+    assert "Woodland" in hab_classes and "Mangrove" in hab_classes, f"Missing Woodland/Mangrove in habitat classes: {hab_classes}"
+    print(
+        f"PASS: vault_hk_habitat.enc decrypted & verified! "
+        f"({len(hab_classes)} habitat classes, {len(hab_polys):,} simplified polygons)"
     )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)

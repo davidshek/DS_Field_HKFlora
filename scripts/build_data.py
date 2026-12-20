@@ -64,6 +64,7 @@ from hk_bentham1861_parser import parse_bentham1861  # noqa: E402
 from hk_kwangtung1912_parser import parse_kwangtung1912  # noqa: E402
 from hk_tree_omnibus_ocr_parser import parse_hk_tree_omnibus  # noqa: E402
 from kubitzki_parser import parse_kubitzki  # noqa: E402
+from hk_outdoor_fetcher import compile_hk_outdoor_and_habitat  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3491,6 +3492,19 @@ def main() -> None:
         f"{kb_st['matchedGenera']} gens (HK={kb_st['hkGenera']}, CN={kb_st['cnOnlyGenera']}) in {kb_st['parseSeconds']}s"
     )
 
+    # v3.14.0 (Phase 17): 29 HK Gov Outdoor, Trail, Habitat & Official Tree Datasets -> vault_hk_outdoor.enc + vault_hk_habitat.enc!
+    outdoor_sps_all = hknat_sps_all + list(omnibus_data["newSpeciesDetail"].values())
+    outdoor_data, habitat_data, outdoor_kfbg_links = compile_hk_outdoor_and_habitat(outdoor_sps_all, REF_DIR)
+    od_st = outdoor_data["stats"]
+    print(
+        f"      HK Gov Outdoor & Trees (29 APIs): {od_st['offlineLayers']} offline layers "
+        f"({od_st['polylineTotal']} polylines, {od_st['pointTotal']} points) | "
+        f"Tree Walks={od_st['treeWalkMatched']}/{od_st['treeWalkPanels']} ({od_st['treeWalkSpecies']} spp.), "
+        f"OVT={od_st['ovtMatched']}/{od_st['ovtTotal']} ({od_st['ovtSpecies']} spp.) | "
+        f"Habitat={od_st['habitatPolygons']} polygons ({od_st['habitatClasses']} classes) | "
+        f"HyD SPEC_TYPE={od_st['hydSpeciesCodes']} codes"
+    )
+
     # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
     dict_by_key = {e["t"].lower(): e for e in botanical_dict.get("entries", [])}
     edie_gloss_added = 0
@@ -3608,7 +3622,20 @@ def main() -> None:
             "kubitzkiGenera": kb_st["matchedGenera"],
             "kubitzkiHkGenera": kb_st["hkGenera"],
             "kubitzkiKeys": kb_st["familyKeys"],
+            "hkOutdoorLayers": od_st["offlineLayers"] + 5,
+            "hkHikingTrails": od_st["hikingTrails"],
+            "hkDistancePosts": od_st["distancePosts"],
+            "hkTreeWalkPanels": od_st["treeWalkPanels"],
+            "hkTreeWalkSpecies": od_st["treeWalkSpecies"],
+            "hkOvtTotal": od_st["ovtTotal"],
+            "hkOvtMatched": od_st["ovtMatched"],
+            "hkOvtSpecies": od_st["ovtSpecies"],
+            "hkHabitatPolygons": od_st["habitatPolygons"],
+            "hkHabitatClasses": od_st["habitatClasses"],
+            "hkLiveTreesTotal": 438471,
         },
+        "treeWalkBySp": outdoor_kfbg_links["treeWalkBySp"],
+        "ovtBySp": outdoor_kfbg_links["ovtBySp"],
         "hkClassicsIndex": {
             "bentham": {
                 "f": sorted(bentham_data["families"].keys()),
@@ -3826,7 +3853,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.13.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.14.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3858,6 +3885,12 @@ def main() -> None:
     sizes["vault_kubitzki.enc"] = encrypt_json_to_vault(
         kubitzki_data, OUT_DIR / "vault_kubitzki.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_hk_outdoor.enc"] = encrypt_json_to_vault(
+        outdoor_data, OUT_DIR / "vault_hk_outdoor.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
+    sizes["vault_hk_habitat.enc"] = encrypt_json_to_vault(
+        habitat_data, OUT_DIR / "vault_hk_habitat.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3870,7 +3903,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.13.0",
+        "appVersion": "3.14.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3909,6 +3942,8 @@ def main() -> None:
             "data/vault_hknat.enc",
             "data/vault_hk_classics.enc",
             "data/vault_kubitzki.enc",
+            "data/vault_hk_outdoor.enc",
+            "data/vault_hk_habitat.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,
