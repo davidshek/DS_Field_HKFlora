@@ -136,7 +136,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.12.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.13.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
@@ -147,6 +147,7 @@ function openSettingsDialog() {
         • 🌿 香港中草藥 (第 1–8 冊)：收錄 ${vs.hkHerbsTotal || 0} 種香港中草藥雙語詳情（涵蓋全部 ${vs.hkHerbsVols || 8} 冊）<br/>
         • ✨ 香港有趣植物 (第 1–2 冊)：涵蓋 ${vs.hkFunSpecies || 0} 種香港植物 ＋ ${vs.hkFunGenera || 0} 屬（共 ${vs.hkFunStories || 0} 篇生態故事）<br/>
         • 📚 中國維管植物科屬三書（生命之樹・詞典・科屬誌）：涵蓋香港 ${vs.cnFloraHkFams || 0} 科 / ${vs.cnFloraHkGens || 0} 屬 ＋ 全國增補 ${vs.cnFloraNewFams || 0} 科 / ${vs.cnFloraNewGens || 0} 屬 · ${vs.cnFloraKeys || 0} 科分屬檢索表<br/>
+        • 🌍 Kubitzki 15 冊《The Families and Genera of Vascular Plants》：涵蓋 ${vs.kubitzkiFamilies || 0} 科（香港 ${vs.kubitzkiHkFamilies || 0} 科 · ${vs.kubitzkiKeys || 0} 科英文分屬檢索表）及 ${vs.kubitzkiGenera || 0} 屬（香港 ${vs.kubitzkiHkGenera || 0} 屬）<br/>
         • 📘 Mabberley's Plant-Book (4th ed.)：${(vs.mabEntries || 0).toLocaleString()} 條世界科屬／異名／俗名 ＋ ${(vs.mabAuthors || 0).toLocaleString()} 位命名人縮寫 ＋ ${vs.mabAbbrevs || 0} 條縮寫<br/>
         • ✝️ 聖經植物詞典 (A Dictionary of Bible Plants)：${vs.biblePlants || 87} 種聖經植物原著考據、希伯來／希臘詞源與經文引用<br/>
         • 🌱 植物課堂 (Botany for Gardeners)：${vs.botanyChapters || 12} 章 ${vs.botanySections || 90} 節英文植物學課程 ＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>

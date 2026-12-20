@@ -37,6 +37,7 @@ const ui = {
   knownOnly: false,
   poisonOnly: false,
   herbOnly: false,
+  classicBook: '',   // '' | 'any' | '1861' | '1912' | '1978' (v3.13.0, vault-only)
   flowerMonth: 0,    // 0 = all, 1..12
   fruitMonth: 0,     // 0 = all, 1..12
   apgFilter: '',     // Exact APG IV family filter when drilled down from comparison table
@@ -49,6 +50,7 @@ function srcBadge(src, isHK) {
   if (src === 'both') return `<span class="badge badge-both">中英對照</span>`;
   if (src === 'kfbg') return `<span class="badge badge-fern">🌿 香港蕨類誌</span>`;
   if (src === 'hktree') return `<span class="badge badge-native">🌳 觀賞樹木彙編</span>`;
+  if (src === 'hkomni') return `<span class="badge badge-native">🪵 樹木彙編</span>`;
   if (src === 'poison') return `<span class="badge badge-poison">☠️ 毒理圖鑑</span>`;
   if (src === 'hkherb') return `<span class="badge badge-herb">🌿 香港中草藥</span>`;
   if (src === 'cn') return `<span class="badge badge-sz">🇨🇳 全國科屬</span>`;
@@ -99,12 +101,22 @@ export async function renderBrowseView(root, params) {
       ui.rank = 'species';
       ui.herbOnly = true;
     }
+    if (params.get('classic') && isVaultUnlocked()) {
+      const c = params.get('classic').trim();
+      if (['any', '1861', '1912', '1978'].includes(c)) ui.classicBook = c;
+    }
   }
 
   const curMonth = new Date().getMonth() + 1;
   const stats = state.meta?.stats || {};
   const coreFamCount = state.families.filter((f) => f.hk && f.core).length;
   const coreGenCount = state.genera.filter((g) => g.hk && g.core).length;
+  const unlocked = isVaultUnlocked();
+  const rankPool = ui.rank === 'family' ? state.families : (ui.rank === 'genus' ? state.genera : state.species);
+  const clsCntAny = unlocked ? rankPool.filter((x) => x.clsAny).length : 0;
+  const clsCnt1861 = unlocked ? rankPool.filter((x) => x.cls1861).length : 0;
+  const clsCnt1912 = unlocked ? rankPool.filter((x) => x.cls1912).length : 0;
+  const clsCnt1978 = unlocked ? rankPool.filter((x) => x.cls1978).length : 0;
   const allTagStats = getAllTagStats();
   // Prune any selected tag that no longer exists
   const existingTagSet = new Set(allTagStats.map((x) => x.tag));
@@ -182,6 +194,13 @@ export async function renderBrowseView(root, params) {
                 .map((m) => `<option value="${m}" ${ui.fruitMonth === m ? 'selected' : ''}>${m}月結果</option>`)
                 .join('')}
             </select>
+          ` : ''}
+          ${unlocked && clsCntAny ? `
+            <span class="pill-divider" aria-hidden="true"></span>
+            <button type="button" class="pill pill-classic ${ui.classicBook === 'any' ? 'active' : ''}" data-filter="cls_any" title="篩選收錄於 1861 / 1912 / 1978 任一部經典香港英文植物誌的科／屬／種">🏛️ 經典三書 (${clsCntAny})</button>
+            ${clsCnt1861 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1861' ? 'active' : ''}" data-filter="cls_1861" title="Bentham (1861) Flora Hongkongensis">📜 1861 (${clsCnt1861})</button>` : ''}
+            ${clsCnt1912 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1912' ? 'active' : ''}" data-filter="cls_1912" title="Dunn & Tutcher (1912) Flora of Kwangtung and Hongkong">📜 1912 (${clsCnt1912})</button>` : ''}
+            ${clsCnt1978 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1978' ? 'active' : ''}" data-filter="cls_1978" title="H. H. Edie (1978) Ferns of Hong Kong">🌿 1978 (${clsCnt1978})</button>` : ''}
           ` : ''}
         `}
       </div>
@@ -267,6 +286,10 @@ export async function renderBrowseView(root, params) {
     else if (f === 'known') ui.knownOnly = !ui.knownOnly;
     else if (f === 'poison') ui.poisonOnly = !ui.poisonOnly;
     else if (f === 'herb') ui.herbOnly = !ui.herbOnly;
+    else if (f === 'cls_any') ui.classicBook = ui.classicBook === 'any' ? '' : 'any';
+    else if (f === 'cls_1861') ui.classicBook = ui.classicBook === '1861' ? '' : '1861';
+    else if (f === 'cls_1912') ui.classicBook = ui.classicBook === '1912' ? '' : '1912';
+    else if (f === 'cls_1978') ui.classicBook = ui.classicBook === '1978' ? '' : '1978';
     else if (f === 'curFlowerMonth') ui.flowerMonth = ui.flowerMonth === curMonth ? 0 : curMonth;
     else if (f === 'curFruitMonth') ui.fruitMonth = ui.fruitMonth === curMonth ? 0 : curMonth;
     ui.limit = 60;
@@ -463,12 +486,22 @@ function renderResults(root) {
     }
   }
 
+  const matchesClassic = (item) => {
+    if (!ui.classicBook || !isVaultUnlocked()) return true;
+    if (ui.classicBook === 'any') return !!item.clsAny;
+    if (ui.classicBook === '1861') return !!item.cls1861;
+    if (ui.classicBook === '1912') return !!item.cls1912;
+    if (ui.classicBook === '1978') return !!item.cls1978;
+    return true;
+  };
+
   let items = [];
   if (ui.rank === 'family') {
     items = state.families.filter((f) => {
       if (hkOnly && !f.hk) return false;
       if (ui.src === 'both' && f.src !== 'both') return false;
       if (ui.coreOnly && !f.core) return false;
+      if (!matchesClassic(f)) return false;
       if (!matchesItemTagsAndTerms('family', f)) return false;
       return true;
     });
@@ -478,6 +511,7 @@ function renderResults(root) {
       if (hkOnly && !g.hk) return false;
       if (ui.src === 'both' && g.src !== 'both') return false;
       if (ui.coreOnly && !g.core) return false;
+      if (!matchesClassic(g)) return false;
       if (!matchesItemTagsAndTerms('genus', g)) return false;
       return true;
     });
@@ -492,6 +526,7 @@ function renderResults(root) {
       if (ui.knownOnly && !isKnown(s.id)) return false;
       if (ui.poisonOnly && (!isVaultUnlocked() || !s.isPoison)) return false;
       if (ui.herbOnly && (!isVaultUnlocked() || !s.isHerb)) return false;
+      if (!matchesClassic(s)) return false;
       if (ui.flowerMonth && !(s.fl && s.fl.includes(ui.flowerMonth))) return false;
       if (ui.fruitMonth && !(s.fr && s.fr.includes(ui.fruitMonth))) return false;
       if (ui.apgFilter && (s.apg || '').toLowerCase() !== ui.apgFilter.toLowerCase()) return false;
@@ -503,6 +538,10 @@ function renderResults(root) {
   const rankLabel = ui.rank === 'family' ? '科' : ui.rank === 'genus' ? '屬' : '種';
   const scopeLabel = hkOnly ? '香港' : (isVaultUnlocked() && ui.rank !== 'species' ? '港深／全國' : '港深');
   const activeDesc = [];
+  if (isVaultUnlocked() && ui.classicBook) {
+    const clsMap = { any: '🏛️ 經典三書 (1861/1912/1978)', '1861': '📜 Bentham (1861)', '1912': '📜 Dunn & Tutcher (1912)', '1978': '🌿 Edie Ferns (1978)' };
+    activeDesc.push(clsMap[ui.classicBook] || ui.classicBook);
+  }
   if (isVaultUnlocked() && ui.poisonOnly) activeDesc.push('☠️ 有毒植物');
   if (isVaultUnlocked() && ui.herbOnly) activeDesc.push('🌿 香港中草藥');
   if (ui.flowerMonth) activeDesc.push(`🌸 ${ui.flowerMonth}月開花`);
@@ -523,11 +562,21 @@ function renderResults(root) {
     return tags.map((t) => `<button type="button" class="user-tag-chip card-tag-chip" data-card-tag="${esc(t)}" title="按此篩選全部 #${esc(t)}">#${esc(t)}</button>`).join('');
   };
 
+  const renderClassicYearBadges = (item, unlocked) => {
+    if (!unlocked || !item.clsAny) return '';
+    let out = '';
+    if (item.cls1861) out += `<span class="badge badge-cls-yr" title="收錄於 Bentham (1861) Flora Hongkongensis">1861</span>`;
+    if (item.cls1912) out += `<span class="badge badge-cls-yr" title="收錄於 Dunn & Tutcher (1912) Flora of Kwangtung and Hongkong">1912</span>`;
+    if (item.cls1978) out += `<span class="badge badge-cls-yr badge-cls-1978" title="收錄於 H. H. Edie (1978) Ferns of Hong Kong">1978</span>`;
+    return out;
+  };
+
   const cardsHtml = shown.map((item) => {
     const zh = taxonDisplayZh(item);
     const saved = isBookmarked(ui.rank, item.id);
     const cardTags = renderCardTagsHtml(ui.rank, item.id);
     const unlocked = isVaultUnlocked();
+    const clsBadges = renderClassicYearBadges(item, unlocked);
     if (ui.rank === 'family') {
       const apgDiffBadge = item.apgStatus && item.apgStatus !== 'same' && item.apgZhList?.length
         ? `<span class="badge badge-protected" title="國際 APG IV / PPG I 分科">APG: ${esc(item.apgZhList.slice(0, 2).join('/'))}${item.apgZhList.length > 2 ? '…' : ''}</span>`
@@ -551,6 +600,7 @@ function renderResults(root) {
             ${item.hasKey ? `<span class="badge badge-both">檢索表</span>` : ''}
             ${unlocked && item.hasCnFlora ? `<span class="badge badge-native" title="收錄於中國維管植物三部權威專著">📚 科屬誌</span>` : ''}
             ${unlocked && item.hasCnKey ? `<span class="badge badge-both" title="附《中國維管植物科屬誌》分屬檢索表">🔑 分屬表</span>` : ''}
+            ${clsBadges}
             ${cardTags}
             <button type="button" class="btn btn-sm" style="margin-left:auto; min-height:24px; padding:1px 8px; font-size:0.74rem;" data-browse-tag="family|${item.id}">🏷️ +Tag</button>
           </div>
@@ -574,6 +624,7 @@ function renderResults(root) {
             ${item.core ? `<span class="badge badge-direct">★ 重點大屬</span>` : ''}
             ${item.hasKey ? `<span class="badge badge-both">檢索表</span>` : ''}
             ${unlocked && item.hasCnFlora ? `<span class="badge badge-native" title="收錄於中國維管植物三部權威專著">📚 科屬誌</span>` : ''}
+            ${clsBadges}
             ${cardTags}
             <button type="button" class="btn btn-sm" style="margin-left:auto; min-height:24px; padding:1px 8px; font-size:0.74rem;" data-browse-tag="genus|${item.id}">🏷️ +Tag</button>
           </div>
@@ -606,6 +657,7 @@ function renderResults(root) {
           ${unlocked && item.isFungus ? `<span class="badge badge-poison">🍄 本地毒菇</span>` : (unlocked && item.isPoison ? `<span class="badge badge-poison" title="收錄於醫管局《香港有毒植物圖鑑》">☠️ 有毒</span>` : '')}
           ${unlocked && item.isHerb ? `<span class="badge badge-herb" title="收錄於《香港中草藥》第 1–8 冊">🌿 中草藥</span>` : ''}
           ${unlocked && item.hasHkTree && item.src !== 'hktree' ? `<span class="badge badge-native" title="收錄於《香港觀賞樹木彙編》">🌳 觀賞樹木</span>` : ''}
+          ${clsBadges}
           ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
           ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
           ${item.img ? `<span class="badge badge-sz" title="備有香港標本館插圖">🖼️</span>` : ''}

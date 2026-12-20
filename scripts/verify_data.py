@@ -189,7 +189,11 @@ def main() -> None:
     assert tw_cnt >= 130, f"Expected >=130 Taiwan fern names matched, got {tw_cnt}"
     assert len(v_kfbg["fernTraits"]["traits"]) >= 30, "Missing fern traits in vault!"
     assert v_kfbg["fernTopKey"] and len(v_kfbg["fernTopKey"]["couplets"]) >= 110, "Missing 58-couplet KFBG fern key in vault!"
-    print(f"PASS: vault_kfbg.enc decrypted & verified! (47 fams, 96 gens, {len(v_kfbg['speciesDetail'])} sps, 0 OCR noise, {tw_cnt} Taiwan names)")
+    cls_idx = v_kfbg.get("hkClassicsIndex", {})
+    assert len(cls_idx.get("bentham", {}).get("s", [])) >= 650, "Missing bentham index in vault_kfbg!"
+    assert len(cls_idx.get("kwangtung", {}).get("s", [])) >= 1200, "Missing kwangtung index in vault_kfbg!"
+    assert len(cls_idx.get("edie", {}).get("s", [])) >= 130, "Missing edie index in vault_kfbg!"
+    print(f"PASS: vault_kfbg.enc decrypted & verified! (47 fams, 96 gens, {len(v_kfbg['speciesDetail'])} sps, 0 OCR noise, {tw_cnt} Taiwan names, hkClassicsIndex ready)")
 
     v_hkt = decrypt_vault_to_json(DATA_DIR / "vault_hktrees.enc", pw)
     assert len(v_hkt["familyGuides"]) >= 14, f"Expected >=14 HK Trees families, got {len(v_hkt['familyGuides'])}"
@@ -211,6 +215,7 @@ def main() -> None:
             "The Hong Kong Naturalist", '"hkNaturalist"', "vault_hknat.json",
             "Ferns of Hong Kong", "Flora Hongkongensis", "Flora of Kwangtung",
             '"hkOmnibus"', "S_OMNI_", "杜羅華", "vault_hk_classics.json",
+            "The Families and Genera of Vascular Plants", "vault_kubitzki.json", '"hkClassicsIndex"',
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -272,9 +277,11 @@ def main() -> None:
     assert "\ufffd" not in bot_all_txt and not any(0xE000 <= ord(c) <= 0xF8FF for c in bot_all_txt), "Garbled text in vault_botany.enc!"
     assert "_Botany" not in bot_all_txt, "Prepress _Botany slug leaked into vault_botany.enc!"
     assert v_bot["glossary"][0]["t"].lower() == "abscisic acid", f"Unexpected first Botany glossary term: {v_bot['glossary'][0]}"
+    bot_books = {p.get("bookId") for p in v_bot["parts"]}
+    assert {"capon", "edie1978", "bentham1861", "omnibus"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
     print(
         f"PASS: vault_botany.enc decrypted & verified! "
-        f"({b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
+        f"({len(bot_books)} books, {b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
     )
 
     # Verify v3.11.0 The Hong Kong Naturalist (1930-1941) Vault (vault_hknat.enc)
@@ -311,6 +318,27 @@ def main() -> None:
         f"(Edie 1978={ed_st['matchedSpecies']}S/{ed_st['matchedGenera']}G/{ed_st['matchedFamilies']}F, "
         f"Bentham 1861={be_st['matchedSpecies']}S/{be_st['matchedFamilies']}F, "
         f"Dunn & Tutcher 1912={kw_st['matchedSpecies']}S/{kw_st['matchedFamilies']}F, 0 garbled)"
+    )
+
+    # Verify v3.13.0 Kubitzki 15-Vol 《The Families and Genera of Vascular Plants》 Vault (vault_kubitzki.enc)
+    v_kub = decrypt_vault_to_json(DATA_DIR / "vault_kubitzki.enc", pw)
+    kb_st = v_kub.get("stats", {})
+    assert kb_st.get("volumes") == 15, f"Expected 15 Kubitzki volumes, got {kb_st}"
+    assert kb_st.get("hkFamilies", 0) >= 240, f"Low Kubitzki HK families: {kb_st}"
+    assert kb_st.get("matchedFamilies", 0) >= 340, f"Low Kubitzki total families: {kb_st}"
+    assert kb_st.get("familyKeys", 0) >= 220, f"Low Kubitzki family keys: {kb_st}"
+    assert kb_st.get("hkGenera", 0) >= 950, f"Low Kubitzki HK genera: {kb_st}"
+    assert kb_st.get("matchedGenera", 0) >= 2200, f"Low Kubitzki total genera: {kb_st}"
+    for req_kf in ("F_asteraceae", "F_poaceae", "F_euphorbiaceae", "F_moraceae", "F_araceae", "F_aspleniaceae"):
+        assert req_kf in v_kub["families"], f"Missing expected family {req_kf} in vault_kubitzki.enc!"
+    for req_kg in ("G_ficus", "G_bambusa", "G_ilex", "G_canarium"):
+        assert req_kg in v_kub["genera"], f"Missing expected genus {req_kg} in vault_kubitzki.enc!"
+    kub_blob = json.dumps(v_kub, ensure_ascii=False)
+    assert "\ufffd" not in kub_blob and not any(0xE000 <= ord(c) <= 0xF8FF for c in kub_blob), "Garbled text in vault_kubitzki.enc!"
+    print(
+        f"PASS: vault_kubitzki.enc decrypted & verified! "
+        f"(15 vols, {kb_st['matchedFamilies']} fams [HK={kb_st['hkFamilies']}, Keys={kb_st['familyKeys']}], "
+        f"{kb_st['matchedGenera']} gens [HK={kb_st['hkGenera']}], 0 garbled)"
     )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)

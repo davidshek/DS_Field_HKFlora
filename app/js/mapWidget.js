@@ -96,10 +96,18 @@ export class HKMapWidget {
     this.picked = opts.picked || null; // { lat, lng }
     this.onPick = opts.onPick || null;
     this.onMarkerClick = opts.onMarkerClick || null;
+    this.onGpsUpdate = opts.onGpsUpdate || null;
+    this.onGpsError = opts.onGpsError || null;
+    this.onGpsStateChange = opts.onGpsStateChange || null;
     this.tileCache = new Map();
     this._dragging = false;
     this._moved = false;
     this._pinchDist = null;
+    this.userPos = null;       // { lat, lng, accuracy, heading, ts }
+    this._gpsMode = 'off';     // 'off' | 'locating' | 'follow' | 'passive'
+    this._watchId = null;
+    this._pulseTimer = null;
+    this._pulseStep = 0;
 
     this._buildDom(opts.compact);
     this._bindEvents();
@@ -135,14 +143,16 @@ export class HKMapWidget {
     }
     this.shell.appendChild(layerBar);
 
-    // Zoom & Reset controls
+    // Zoom, Reset & Real-Time GPS Locate controls
     const ctrl = document.createElement('div');
     ctrl.className = 'map-controls';
     ctrl.innerHTML = `
       <button type="button" class="map-btn" data-act="in" title="放大">+</button>
       <button type="button" class="map-btn" data-act="out" title="縮小">−</button>
       <button type="button" class="map-btn" data-act="hk" title="回到全香港視野">🇭🇰</button>
+      <button type="button" class="map-btn map-btn-gps" data-act="gps" title="定位現時位置（再按開／關實時 GPS 追蹤）" aria-label="定位現時位置">🎯</button>
     `;
+    this.gpsBtn = ctrl.querySelector('[data-act="gps"]');
     ctrl.addEventListener('click', (e) => {
       const act = e.target.closest('button')?.dataset.act;
       if (!act) return;
@@ -150,12 +160,34 @@ export class HKMapWidget {
       if (act === 'in') this.setZoom(this.zoom + 1);
       else if (act === 'out') this.setZoom(this.zoom - 1);
       else if (act === 'hk') {
+        if (this._gpsMode === 'follow') {
+          this._gpsMode = 'passive';
+          this._syncGpsUi();
+        }
         this.center = { lat: 22.355, lng: 114.145 };
         this.zoom = 11;
         this.render();
+      } else if (act === 'gps') {
+        this.toggleGpsTracking();
       }
     });
     this.shell.appendChild(ctrl);
+
+    this.gpsStatusEl = document.createElement('div');
+    this.gpsStatusEl.className = 'map-gps-pill';
+    this.gpsStatusEl.hidden = true;
+    this.gpsStatusEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const act = e.target.closest('[data-gps-act]')?.dataset.gpsAct;
+      if (act === 'recenter' && this.userPos) {
+        this._gpsMode = 'follow';
+        this.setCenter(this.userPos.lat, this.userPos.lng, Math.max(this.zoom, 15));
+        this._syncGpsUi();
+      } else if (act === 'stop') {
+        this.stopGpsTracking(false);
+      }
+    });
+    this.shell.appendChild(this.gpsStatusEl);
 
     this.attribEl = document.createElement('div');
     this.attribEl.className = 'map-attrib';
@@ -206,6 +238,144 @@ export class HKMapWidget {
     this.render();
   }
 
+  _syncGpsUi() {
+    if (this.gpsBtn) {
+      this.gpsBtn.classList.toggle('is-locating', this._gpsMode === 'locating');
+      this.gpsBtn.classList.toggle('is-follow', this._gpsMode === 'follow');
+      this.gpsBtn.classList.toggle('is-passive', this._gpsMode === 'passive');
+      this.gpsBtn.title =
+        this._gpsMode === 'follow'
+          ? '實時 GPS 跟隨中（再按停止追蹤）'
+          : this._gpsMode === 'passive'
+            ? 'GPS 定位中（按此回到現時位置）'
+            : this._gpsMode === 'locating'
+              ? '正在取得 GPS 定位…（按此取消）'
+              : '定位現時位置（開／關實時 GPS 追蹤）';
+    }
+    if (!this.gpsStatusEl) return;
+    if (this._gpsMode === 'off') {
+      this.gpsStatusEl.hidden = true;
+      this.gpsStatusEl.innerHTML = '';
+      return;
+    }
+    this.gpsStatusEl.hidden = false;
+    if (this._gpsMode === 'locating') {
+      this.gpsStatusEl.innerHTML = `
+        <span>📡 正在搜尋 GPS 定位…</span>
+        <button type="button" class="map-gps-mini" data-gps-act="stop">取消</button>
+      `;
+      return;
+    }
+    const acc = this.userPos?.accuracy ? `±${Math.round(this.userPos.accuracy)}m` : '';
+    const coords = this.userPos ? `${this.userPos.lat.toFixed(5)}, ${this.userPos.lng.toFixed(5)}` : '';
+    if (this._gpsMode === 'follow') {
+      this.gpsStatusEl.innerHTML = `
+        <span>🔵 實時跟隨${acc ? ` · ${acc}` : ''} <small style="opacity:0.8;">(${coords})</small></span>
+        <button type="button" class="map-gps-mini" data-gps-act="stop">停止</button>
+      `;
+    } else {
+      this.gpsStatusEl.innerHTML = `
+        <span>📍 實時定位中${acc ? ` · ${acc}` : ''}</span>
+        <button type="button" class="map-gps-mini primary" data-gps-act="recenter">置中</button>
+        <button type="button" class="map-gps-mini" data-gps-act="stop">停止</button>
+      `;
+    }
+  }
+
+  toggleGpsTracking() {
+    if (this._gpsMode === 'off') {
+      this.startGpsTracking();
+    } else if (this._gpsMode === 'passive' && this.userPos) {
+      this._gpsMode = 'follow';
+      this.setCenter(this.userPos.lat, this.userPos.lng, Math.max(this.zoom, 15));
+      this._syncGpsUi();
+      if (this.onGpsStateChange) this.onGpsStateChange('follow', this.userPos);
+    } else {
+      this.stopGpsTracking(false);
+    }
+  }
+
+  startGpsTracking() {
+    if (!navigator.geolocation) {
+      if (this.onGpsError) this.onGpsError('此瀏覽器不支援 GPS 定位功能');
+      return;
+    }
+    this._gpsMode = 'locating';
+    this._syncGpsUi();
+    if (this.onGpsStateChange) this.onGpsStateChange('locating', null);
+
+    let firstFix = true;
+    const onPos = (pos) => {
+      const lat = Number(pos.coords.latitude.toFixed(6));
+      const lng = Number(pos.coords.longitude.toFixed(6));
+      const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 30;
+      const heading = typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading) ? pos.coords.heading : null;
+      this.userPos = { lat, lng, accuracy, heading, ts: Date.now() };
+
+      if (firstFix) {
+        firstFix = false;
+        this._gpsMode = 'follow';
+        this.center = { lat, lng };
+        this.zoom = Math.max(this.zoom, 15);
+        if (this.pickMode) {
+          this.picked = { lat, lng };
+          if (this.onPick) this.onPick(this.picked);
+        }
+        if (this.onGpsStateChange) this.onGpsStateChange('follow', this.userPos);
+      } else if (this._gpsMode === 'follow') {
+        this.center = { lat, lng };
+      }
+
+      if (!this._pulseTimer) {
+        this._pulseTimer = setInterval(() => {
+          this._pulseStep = (this._pulseStep + 1) % 16;
+          this.render();
+        }, 140);
+      }
+      this._syncGpsUi();
+      this.render();
+      if (this.onGpsUpdate) this.onGpsUpdate(this.userPos);
+    };
+
+    const onErr = (err) => {
+      const code = err?.code;
+      let msg = '無法取得現時 GPS 定位，請檢查裝置位置權限';
+      if (code === 1) msg = '瀏覽器未獲授權存取位置，請於網址列或系統設定允許定位權限';
+      else if (code === 2) msg = '暫時偵測唔到 GPS 訊號，請移至較空曠位置再試';
+      else if (code === 3) msg = 'GPS 定位逾時，請稍後再按 🎯 重試';
+      if (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+        msg = '⚠️ 手機瀏覽器要求 HTTPS 安全連線方可使用實時 GPS 定位（GitHub Pages 支援）';
+      }
+      this.stopGpsTracking(true);
+      if (this.onGpsError) this.onGpsError(msg);
+    };
+
+    this._watchId = navigator.geolocation.watchPosition(onPos, onErr, {
+      enableHighAccuracy: true,
+      maximumAge: 5000,
+      timeout: 15000,
+    });
+  }
+
+  stopGpsTracking(silent = false) {
+    if (this._watchId != null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(this._watchId); } catch (_) {}
+    }
+    this._watchId = null;
+    if (this._pulseTimer) {
+      clearInterval(this._pulseTimer);
+      this._pulseTimer = null;
+    }
+    const prev = this._gpsMode;
+    this._gpsMode = 'off';
+    this.userPos = null;
+    this._syncGpsUi();
+    this.render();
+    if (!silent && prev !== 'off' && this.onGpsStateChange) {
+      this.onGpsStateChange('off', null);
+    }
+  }
+
   _screenToLatLng(sx, sy) {
     const cw = latLngToWorld(this.center.lat, this.center.lng, this.zoom);
     const wx = cw.x + (sx - this.w / 2);
@@ -230,7 +400,13 @@ export class HKMapWidget {
       if (!this._dragging) return;
       const dx = x - this._lastX;
       const dy = y - this._lastY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) this._moved = true;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        this._moved = true;
+        if (this._gpsMode === 'follow') {
+          this._gpsMode = 'passive';
+          this._syncGpsUi();
+        }
+      }
       this._lastX = x;
       this._lastY = y;
       const cw = latLngToWorld(this.center.lat, this.center.lng, this.zoom);
@@ -451,11 +627,56 @@ export class HKMapWidget {
     ctx.restore();
   }
 
+  _drawUserLocation(ctx) {
+    if (!this.userPos) return;
+    const { lat, lng, accuracy } = this.userPos;
+    const p = this._latLngToScreen(lat, lng);
+    if (p.x < -120 || p.x > this.w + 120 || p.y < -120 || p.y > this.h + 120) return;
+
+    // Metric-accurate GPS accuracy radius at current latitude & zoom
+    const mPerPx = (156543.03392 * Math.cos((lat * Math.PI) / 180)) / Math.pow(2, this.zoom);
+    const accPx = Math.min(180, Math.max(14, (accuracy || 25) / Math.max(mPerPx, 0.01)));
+
+    ctx.save();
+    // Translucent accuracy circle
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, accPx, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(29, 111, 232, 0.14)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(29, 111, 232, 0.42)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Animated pulsing halo ring
+    const t = this._pulseStep / 16;
+    const haloR = 8 + t * 16;
+    const haloAlpha = Math.max(0, 0.55 * (1 - t));
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, haloR, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(29, 111, 232, ${haloAlpha.toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Crisp white-bordered solid blue dot
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+    ctx.shadowBlur = 5;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#1D6FE8';
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   render() {
     if (!this.ctx) return;
     const ctx = this.ctx;
     this._drawOfflineHK(ctx);
     this._drawTiles(ctx);
+    this._drawUserLocation(ctx);
 
     for (const m of this.markers) {
       if (typeof m.lat !== 'number' || typeof m.lng !== 'number') continue;
@@ -471,6 +692,7 @@ export class HKMapWidget {
   }
 
   destroy() {
+    this.stopGpsTracking(true);
     if (this._ro) this._ro.disconnect();
   }
 }

@@ -25,6 +25,7 @@ import {
   getHkPoisonInfo,
   getHkTreeGuide,
   getHkTreeOmnibus,
+  getKubitzki,
   getLatinDict,
   getMabberleyDict,
   getSightingsForTaxon,
@@ -40,6 +41,7 @@ import {
   lookupBiblePlants,
   lookupHkClassicsForTaxon,
   lookupHkNaturalistForTaxon,
+  lookupKubitzkiForTaxon,
   lookupMabberleyAuthors,
   lookupMabberleyEntry,
   PHOTO_SHOTS,
@@ -258,7 +260,10 @@ export async function renderDetailView(root, rank, id, params) {
   const hkFunStories = vaultOpen ? getHkFunStories(rank, id) : [];
   const hkFunHtml = hkFunStories.length ? renderHkFunCard(hkFunStories, regKey) : '';
   const cnFloraInfo = (vaultOpen && (rank === 'family' || rank === 'genus')) ? getCnFloraInfo(rank, id) : null;
-  const cnFloraHtml = cnFloraInfo ? renderCnFloraCard(rank, cnFloraInfo, regKey) : '';
+  const kubHit = (vaultOpen && (rank === 'family' || rank === 'genus') && state.kubitzki) ? lookupKubitzkiForTaxon(rank, id) : null;
+  const cnFloraHtml = (cnFloraInfo || kubHit)
+    ? renderCnFloraCard(rank, cnFloraInfo, kubHit, regKey)
+    : ((vaultOpen && (rank === 'family' || rank === 'genus') && !state.kubitzki) ? `<div id="kub-lazy-slot"></div>` : '');
   const cnKeyHtml = (rank === 'family' && cnFloraInfo?.flora?.k) ? renderCnGenusKeyCard(cnFloraInfo.flora, cnFloraInfo.apgAlias, regKey) : '';
   const mabCardHtml = (vaultOpen && (rank === 'family' || rank === 'genus')) ? renderMabberleyCard(rank, detail, regKey) : '';
   const etymSci = (detail.sciShort || detail.sci || '').trim();
@@ -541,18 +546,97 @@ export async function renderDetailView(root, rank, id, params) {
     });
   }
 
-  // Chinese Vascular Plant 3-Book Switcher (in-place tab swap without scroll jump)
-  root.querySelector('#cn-flora-tabs')?.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-cnbook]');
-    if (!b) return;
-    const bookKey = b.dataset.cnbook;
-    root.querySelectorAll('#cn-flora-tabs [data-cnbook]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.cnbook === bookKey);
+  // Chinese Vascular Plant 3-Book + Kubitzki (Vols. 1–15) Unified Switcher (in-place tab swap without scroll jump)
+  const bindCnKubEvents = (scopeEl) => {
+    if (!scopeEl) return;
+    scopeEl.querySelector('#cn-flora-tabs')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cnbook]');
+      if (!b) return;
+      const bookKey = b.dataset.cnbook;
+      scopeEl.querySelectorAll('#cn-flora-tabs [data-cnbook]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.cnbook === bookKey);
+      });
+      scopeEl.querySelectorAll('.cn-flora-pane[data-cnpane]').forEach((pane) => {
+        pane.hidden = pane.dataset.cnpane !== bookKey;
+      });
     });
-    root.querySelectorAll('.cn-flora-pane[data-cnpane]').forEach((pane) => {
-      pane.hidden = pane.dataset.cnpane !== bookKey;
-    });
-  });
+    if (vaultOpen) {
+      scopeEl.querySelectorAll('.kub-prose-en').forEach((el) => {
+        el.addEventListener('dblclick', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) openDictModal(w, { mode: 'en' });
+        });
+      });
+    }
+  };
+  bindCnKubEvents(root.querySelector('.cn-flora-card'));
+
+  // Lazy-hydrate Kubitzki 15-Vol tab into the unified Authority Reference card on first Family/Genus visit after unlock
+  if (vaultOpen && (rank === 'family' || rank === 'genus') && !state.kubitzki) {
+    getKubitzki()
+      .then(() => {
+        const hit = lookupKubitzkiForTaxon(rank, id);
+        if (!hit) {
+          root.querySelector('#kub-lazy-slot')?.remove();
+          return;
+        }
+        const existingCard = root.querySelector('.cn-flora-card');
+        if (existingCard && existingCard.isConnected) {
+          const tabBar = existingCard.querySelector('#cn-flora-tabs');
+          const bodyEl = existingCard.querySelector('.collapsible-body');
+          if (tabBar && bodyEl && !tabBar.querySelector('[data-cnbook="kubitzki"]')) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.setAttribute('role', 'tab');
+            btn.dataset.cnbook = 'kubitzki';
+            btn.className = 'kub-tab-btn';
+            btn.innerHTML = `🌍 Kubitzki <span style="opacity:0.75; font-size:0.76em;">Vol.${esc(hit.rec.v)} p.${esc(hit.rec.p)}</span>`;
+            tabBar.appendChild(btn);
+            const tmp = document.createElement('div');
+            tmp.innerHTML = renderKubitzkiPaneHtml(rank, hit, false);
+            const pane = tmp.firstElementChild;
+            if (pane) {
+              bodyEl.appendChild(pane);
+              pane.querySelectorAll('.kub-prose-en').forEach((el) => {
+                el.addEventListener('dblclick', (ev) => {
+                  if (ev.target.closest('a, button')) return;
+                  const w = extractWordAtEvent(ev);
+                  if (w) openDictModal(w, { mode: 'en' });
+                });
+              });
+            }
+            const cntBadge = existingCard.querySelector('[data-cnflora-cnt]');
+            if (cntBadge) {
+              const totalTabs = tabBar.querySelectorAll('[data-cnbook]').length;
+              cntBadge.textContent = `${totalTabs} 書中英對照`;
+            }
+          }
+        } else {
+          const slot = root.querySelector('#kub-lazy-slot');
+          if (slot && slot.isConnected) {
+            slot.outerHTML = renderCnFloraCard(rank, null, hit, regKey);
+            const newCard = root.querySelector('.cn-flora-card');
+            bindCnKubEvents(newCard);
+            const head = newCard?.querySelector('[data-toggle-sec]');
+            if (head) {
+              head.addEventListener('click', (e) => {
+                if (e.target.closest('a, button, input, select, [data-no-toggle]')) return;
+                const key = head.dataset.toggleSec;
+                const nowCollapsed = toggleSectionCollapsed(key);
+                newCard.classList.toggle('is-collapsed', nowCollapsed);
+                head.setAttribute('aria-expanded', String(!nowCollapsed));
+                const chev = head.querySelector('.collapse-chevron');
+                if (chev) chev.textContent = nowCollapsed ? '▸ 展開' : '▾ 收合';
+              });
+            }
+          }
+        }
+      })
+      .catch(() => {
+        root.querySelector('#kub-lazy-slot')?.remove();
+      });
+  }
 
   root.querySelector('#mode-seg')?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-cmode]');
@@ -1746,21 +1830,54 @@ function renderHkTreeCard(rank, info, regKey) {
   `;
 }
 
-// ---------------- v3.7.0 Collapsible Chinese Vascular Plant 3-Book Reference Card (Vault-Gated) ----------------
+// ---------------- v3.7.0 + v3.13.0 Unified Vascular Plant Authority Reference Card (CN 3-Books + Kubitzki Vols. 1–15) ----------------
 const CN_BOOK_META = [
   { key: 'flora', short: '📕 科屬誌詳述', full: '《中國維管植物科屬誌》（李德銖主編 · 科學出版社）' },
   { key: 'tree', short: '🌲 生命之樹', full: '《中國維管植物生命之樹》（陳之端等著 · 科學出版社）' },
   { key: 'dict', short: '📖 科屬詞典', full: '《中國維管植物科屬詞典》（李德銖主編 · 科學出版社）' },
 ];
 
-function renderCnFloraCard(rank, info, regKey) {
-  const avail = CN_BOOK_META.filter((b) => info[b.key]?.d);
-  if (!avail.length) return '';
+function renderKubitzkiPaneHtml(rank, kubHit, isDefault) {
+  const r = kubHit?.rec;
+  if (!r) return '';
+  const vm = kubHit.volMeta;
+  const paras = String(r.d || '').split('\n\n').map((p) => p.trim()).filter(Boolean);
+  const rankEn = rank === 'family' ? 'Family Monograph' : 'Genus Treatment';
+
+  return `
+    <div class="cn-flora-pane kub-pane" data-cnpane="kubitzki" ${isDefault ? '' : 'hidden'}>
+      <div class="pill-bar" style="gap:6px; margin-bottom:9px;">
+        <span class="badge badge-both">Vol. ${esc(r.v)}${vm?.y ? ` (${vm.y})` : ''} · p.${esc(r.p)}</span>
+        <span class="badge badge-sz">${rankEn}</span>
+        ${r.name ? `<span class="badge badge-hk"><em>${esc(r.name)}</em></span>` : ''}
+        ${r.fam && rank === 'genus' ? `<span class="badge badge-native">${esc(r.fam)}</span>` : ''}
+        ${r.via ? `<span class="badge badge-protected">對應原書科名：${esc(r.via)}</span>` : ''}
+        ${r.au ? `<span class="badge badge-sz">By ${esc(r.au)}</span>` : ''}
+      </div>
+      <div class="kub-prose-en">
+        ${paras.map((p) => `<p>${esc(p)}</p>`).join('')}
+      </div>
+      ${r.k ? `
+        <details class="card" style="margin-top:11px; padding:10px 12px; background:var(--bg);">
+          <summary style="cursor:pointer; font-weight:700; font-size:0.84rem; color:var(--primary);">🔑 Kubitzki 英文分屬檢索表（Key to the Genera · 點擊展開）</summary>
+          <pre class="cn-key-pre kub-prose-en" style="margin-top:8px; font-family:Georgia, 'Times New Roman', serif;">${esc(r.k)}</pre>
+        </details>` : ''}
+      <div class="cn-flora-cite">
+        出處：<em>The Families and Genera of Vascular Plants</em>, Vol. ${esc(r.v)}${vm ? `: ${esc(vm.t)} (${vm.y})` : ''}（Klaus Kubitzki, ed., Springer），p.${esc(r.p)}（雙擊任一英文植物術語可即時查離線詞典）。
+      </div>
+    </div>`;
+}
+
+function renderCnFloraCard(rank, info, kubHit, regKey) {
+  const avail = info ? CN_BOOK_META.filter((b) => info[b.key]?.d) : [];
+  const hasKub = !!kubHit?.rec;
+  if (!avail.length && !hasKub) return '';
 
   const cKey = regKey('sec_cnflora');
   const collapsed = isSectionCollapsed(cKey);
   const rankLbl = rank === 'family' ? '科' : '屬';
-  const defaultKey = avail[0].key;
+  const defaultKey = avail.length ? avail[0].key : 'kubitzki';
+  const totalCount = avail.length + (hasKub ? 1 : 0);
 
   const panesHtml = avail.map((b) => {
     const rec = info[b.key];
@@ -1775,16 +1892,16 @@ function renderCnFloraCard(rank, info, regKey) {
           出處：${esc(fmtZh(b.full))}${rec.p ? ` · 第 ${esc(rec.p)} 頁` : ''}（可按頂部「繁／简」即時切換繁簡體）
         </div>
       </div>`;
-  }).join('');
+  }).join('') + (hasKub ? renderKubitzkiPaneHtml(rank, kubHit, defaultKey === 'kubitzki') : '');
 
   return `
     <section class="card cn-flora-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
       <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
         style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">📚 中國維管植物科屬權威參考（${rankLbl}）</h3>
-          <span class="badge badge-both">${avail.length} 書收錄</span>
-          ${info.apgAlias ? `<span class="badge badge-protected" title="香港植物誌舊科名於現代系統併入此科">APG IV 對應：${esc(info.apgAlias)}</span>` : ''}
+          <h3 style="margin:0; color:var(--primary); font-size:1.02rem;">📚 中國維管植物與世界科屬權威參考（${rankLbl}）</h3>
+          <span class="badge badge-both" data-cnflora-cnt>${hasKub && avail.length ? `${totalCount} 書中英對照` : hasKub ? 'Kubitzki 英文原著' : `${avail.length} 書收錄`}</span>
+          ${info?.apgAlias ? `<span class="badge badge-protected" title="香港植物誌舊科名於現代系統併入此科">APG IV 對應：${esc(info.apgAlias)}</span>` : ''}
         </div>
         ${renderCollapseChevron(collapsed)}
       </div>
@@ -1795,6 +1912,10 @@ function renderCnFloraCard(rank, info, regKey) {
             <button type="button" role="tab" data-cnbook="${b.key}" class="${b.key === defaultKey ? 'active' : ''}">
               ${b.short}${info[b.key]?.p ? ` <span style="opacity:0.7; font-size:0.76em;">p.${esc(info[b.key].p)}</span>` : ''}
             </button>`).join('')}
+          ${hasKub ? `
+            <button type="button" role="tab" data-cnbook="kubitzki" class="kub-tab-btn ${defaultKey === 'kubitzki' ? 'active' : ''}">
+              🌍 Kubitzki <span style="opacity:0.75; font-size:0.76em;">Vol.${esc(kubHit.rec.v)} p.${esc(kubHit.rec.p)}</span>
+            </button>` : ''}
         </div>
         ${panesHtml}
       </div>

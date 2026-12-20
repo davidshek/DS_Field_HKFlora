@@ -63,6 +63,7 @@ from hk_edie_ferns_parser import parse_edie_ferns  # noqa: E402
 from hk_bentham1861_parser import parse_bentham1861  # noqa: E402
 from hk_kwangtung1912_parser import parse_kwangtung1912  # noqa: E402
 from hk_tree_omnibus_ocr_parser import parse_hk_tree_omnibus  # noqa: E402
+from kubitzki_parser import parse_kubitzki  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3455,13 +3456,40 @@ def main() -> None:
         "newSpeciesDetail": omnibus_data["newSpeciesDetail"],
     }
 
-    # 2) Append 3 bonus historical & bark study units to vault_botany.enc (Botany Course)
-    for bonus_part in (edie_data["introPart"], bentham_data["prefacePart"], omnibus_data["introPart"]):
+    # 2) Tag every part in vault_botany.enc with clean Book metadata for book-grouped classroom view (v3.13.0)
+    for cp_part in botany_course_data.get("parts", []):
+        cp_part.setdefault("bookId", "capon")
+        cp_part.setdefault("bookTitle", "Botany for Gardeners")
+        cp_part.setdefault("bookAuthor", "Brian Capon (Revised Ed., Timber Press, 2005)")
+        cp_part.setdefault("bookIcon", "📗")
+
+    bonus_specs = (
+        (edie_data["introPart"], "edie1978", "Ferns of Hong Kong · 蕨類生物學導論", "H. H. Edie (Hong Kong Univ. Press, 1978)", "🌿"),
+        (bentham_data["prefacePart"], "bentham1861", "Flora Hongkongensis · 1861 序言與香港採集史", "George Bentham (Lovell Reeve, London, 1861)", "📜"),
+        (omnibus_data["introPart"], "omnibus", "香港樹木彙編 · 樹皮辨識專題與術語", "杜羅華 S. L. Thrower（香港市政局）", "🪵"),
+    )
+    for bonus_part, bk_id, bk_title, bk_author, bk_icon in bonus_specs:
         if bonus_part and bonus_part.get("chapters") and bonus_part["chapters"][0].get("sections"):
+            bonus_part["bookId"] = bk_id
+            bonus_part["bookTitle"] = bk_title
+            bonus_part["bookAuthor"] = bk_author
+            bonus_part["bookIcon"] = bk_icon
             botany_course_data["parts"].append(bonus_part)
     botany_course_data["stats"]["parts"] = len(botany_course_data["parts"])
     botany_course_data["stats"]["chapters"] = sum(len(p["chapters"]) for p in botany_course_data["parts"])
     botany_course_data["stats"]["sections"] = sum(len(c["sections"]) for p in botany_course_data["parts"] for c in p["chapters"])
+    botany_course_data["stats"]["books"] = len({p.get("bookId", "capon") for p in botany_course_data["parts"]})
+
+    # v3.13.0 (Phase 16): Kubitzki 15-Vol 《The Families and Genera of Vascular Plants》 -> vault_kubitzki.enc!
+    kub_fams_all = list(families_detail_out.values()) + list(cn_new_fams_det.values())
+    kub_gens_all = list(genera_detail_out.values()) + list(cn_new_gens_det.values())
+    kubitzki_data = parse_kubitzki(kub_fams_all, kub_gens_all, REF_DIR, workers=4)
+    kb_st = kubitzki_data["stats"]
+    print(
+        f"      Kubitzki (Vols. 1–15, {kb_st['totalPages']:,} pp.): matched {kb_st['matchedFamilies']} fams "
+        f"(HK={kb_st['hkFamilies']}, CN={kb_st['cnOnlyFamilies']}, Keys={kb_st['familyKeys']}) & "
+        f"{kb_st['matchedGenera']} gens (HK={kb_st['hkGenera']}, CN={kb_st['cnOnlyGenera']}) in {kb_st['parseSeconds']}s"
+    )
 
     # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
     dict_by_key = {e["t"].lower(): e for e in botanical_dict.get("entries", [])}
@@ -3575,6 +3603,28 @@ def main() -> None:
             "hkOmnibusTrees": omnibus_data["stats"]["totalTrees"],
             "hkOmnibusBark": omnibus_data["stats"]["withBarkDesc"],
             "hkOmnibusNewSpecies": omnibus_data["stats"]["newSpecies"],
+            "kubitzkiFamilies": kb_st["matchedFamilies"],
+            "kubitzkiHkFamilies": kb_st["hkFamilies"],
+            "kubitzkiGenera": kb_st["matchedGenera"],
+            "kubitzkiHkGenera": kb_st["hkGenera"],
+            "kubitzkiKeys": kb_st["familyKeys"],
+        },
+        "hkClassicsIndex": {
+            "bentham": {
+                "f": sorted(bentham_data["families"].keys()),
+                "g": sorted(bentham_data["genera"].keys()),
+                "s": sorted(bentham_data["species"].keys()),
+            },
+            "kwangtung": {
+                "f": sorted(kwangtung_data["families"].keys()),
+                "g": sorted(kwangtung_data["genera"].keys()),
+                "s": sorted(kwangtung_data["species"].keys()),
+            },
+            "edie": {
+                "f": sorted(edie_data["families"].keys()),
+                "g": sorted(edie_data["genera"].keys()),
+                "s": sorted(edie_data["species"].keys()),
+            },
         },
         "fernTraits": {
             "organ": next((o for o in ORGANS if o["id"] == "fern"), None),
@@ -3776,7 +3826,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.12.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.13.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3805,6 +3855,9 @@ def main() -> None:
     sizes["vault_hk_classics.enc"] = encrypt_json_to_vault(
         vault_hk_classics_payload, OUT_DIR / "vault_hk_classics.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_kubitzki.enc"] = encrypt_json_to_vault(
+        kubitzki_data, OUT_DIR / "vault_kubitzki.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3817,7 +3870,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.12.0",
+        "appVersion": "3.13.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3855,6 +3908,7 @@ def main() -> None:
             "data/vault_botany.enc",
             "data/vault_hknat.enc",
             "data/vault_hk_classics.enc",
+            "data/vault_kubitzki.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

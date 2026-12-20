@@ -5,6 +5,24 @@
 
 ---
 
+## v3.13.0 (2026-12-20) — Phase 16：Kubitzki 15 冊《維管植物科屬誌》中英一鍵切換 × 1861／1912／1978 分類篩選 × 野外地圖實時 GPS 追蹤 × 植物課堂按書分類
+### 新增與優化
+1. **《The Families and Genera of Vascular Plants》（Klaus Kubitzki 主編，Springer，Vols. 1–15，1990–2018）全套 15 冊解析與中英權威參考一鍵切換**（`scripts/kubitzki_parser.py` → `app/data/vault_kubitzki.enc`、`app/js/store.js`、`app/js/views/detailView.js`）：
+   - 純 Python 多核心兩欄座標排版解析全部 15 冊文字層 PDF（共 **7,052 頁**，完整處理 WinAnsi／MacRoman／`/Differences`／`/ToUnicode` 編碼與連字還原，0 亂碼），篩選並精準配對本 App 現有香港及中國全國維管植物科屬（含 FOHK ↔ APG IV / PPG I 異名對應）：涵蓋 **361 個科（香港 250 / 263 科 ＋ 全國 111 科，附 243 科英文分屬檢索表 `Key to the Genera`）**及 **2,428 個屬（香港 979 屬 ＋ 全國 1,449 屬）**。
+   - 封裝為第 11 個獨立按需懶載入加密庫 `app/data/vault_kubitzki.enc`（1,986 KB），直接整合進科／屬詳情頁的 **`📚 中國維管植物與世界科屬權威參考`** 卡片內作為 **`🌍 Kubitzki (Vol.X)`** 頁籤，與《中國維管植物科屬誌》《生命之樹》《科屬詞典》一鍵即時切換中英對照，並支援科級英文分屬檢索表展開與雙擊英文術語即查離線植物詞典。
+2. **1861／1912／1978 三部經典香港英文植物誌於 `香港分類`（`#/browse`）快速篩選與年份標章**（`scripts/build_data.py`、`app/js/store.js`、`app/js/views/browseView.js`）：
+   - 於 `vault_kfbg.enc` 附加超輕量 `hkClassicsIndex`（僅 +9.8 KB），解鎖後在 `香港分類` 的**科（Family）、屬（Genus）、種（Species）**三層全面新增快捷篩選按鈕：**`🏛️ 經典三書`**、**`📜 1861`**（Bentham）、**`📜 1912`**（Dunn & Tutcher）、**`🌿 1978`**（Edie Ferns），並在列表卡片上顯示精簡年份小標章（`1861` `1912` `1978`），支援網址參數 `?classic=1861|1912|1978|any`；未解鎖公開版維持 100% 零痕跡。
+3. **野外紀錄地圖「🎯 實時 GPS 定位與跟隨追蹤」按鈕**（`app/js/mapWidget.js`、`app/js/views/notebookView.js`、`app/css/styles.css`）：
+   - 在**主野外紀錄地圖（`#/notebook?tab=map`）**及**新增／編輯發現落釘小地圖**右上角新增 **`🎯`** 實時 GPS 定位按鈕（以 `navigator.geolocation.watchPosition` 驅動，行山離線無訊號亦可使用手機 GPS）：
+     - 一按即飛移至現時位置（縮放至 z15），於地圖即時繪製**脈動藍點**與依真實緯度／縮放比例計算的**半透明 GPS 精度圓圈**，並於左下角顯示實時精度與座標狀態膠囊（`🔵 實時跟隨 · ±Xm`）。
+     - 手動拖曳地圖自動平滑轉為自由瀏覽（藍點繼續實時更新，可按「置中」或再按 `🎯` 回到跟隨），已跟隨下再按或按「停止」即關閉定位並釋放 GPS 資源（離開頁面時自動 `clearWatch` 絕不耗電）。
+4. **「植物課堂（`#/botany`）」課程章節按書分類呈現**（`scripts/build_data.py`、`app/js/store.js`、`app/js/views/botanyView.js`）：
+   - 將原本平鋪的 102 節課程章節按 4 本原著清晰分組（`📗 Botany for Gardeners` 90 節、`🌿 Ferns of Hong Kong · 蕨類生物學導論` 8 節、`📜 Flora Hongkongensis · 1861 序言與香港採集史` 2 節、`🪵 香港樹木彙編 · 樹皮辨識專題與術語` 2 節），每本書顯示獨立書目區塊、作者年份與個別閱讀進度條，頂部新增「按書篩選」膠囊列，搜尋結果與閱讀頁頂部麵包屑同步標示所屬書目。
+5. **快取、設定與全流程驗證**（`app/sw.js`、`app/js/app.js`、`scripts/verify_data.py`、`scripts/verify_app.py`）：
+   - Service Worker 升版至 `hk-flora-v20`，將 `data/vault_kubitzki.enc` 納入離線資料包；`⚙ 設定` 補齊 Kubitzki 15 冊覆蓋統計；通過 `verify_data.py`、`verify_app.py` 及 Headless Edge CDP（含模擬大帽山 GPS 定位與 5 張截圖目視檢核），0 errors、公開版零洩漏。
+
+---
+
 ## v3.12.0 (2026-12-20) — Phase 15：四部香港經典植物專著（1861 · 1912 · 1978 · 市政局《香港樹木彙編》）× 全站樹皮辨識系統
 ### 新增與優化
 1. **市政局《香港樹木彙編》（杜羅華 S. L. Thrower 著）全書 OCR 與全站「🪵 樹皮（Bark）」辨識系統**（`scripts/hk_tree_omnibus_ocr_parser.py` → 併入 `app/data/vault_hktrees.enc` ＋ `vault_botany.enc`）：

@@ -33,6 +33,7 @@ export const HKNAT_TOPIC_META = {
 
 const ui = {
   subTab: 'chapters', // 'chapters' | 'glossary' | 'hknat'
+  selectedBook: 'all', // 'all' | 'capon' | 'edie1978' | 'bentham1861' | 'omnibus' (v3.13.0)
   activeSecId: '',    // '' = Course Overview, non-empty = Reading view
   query: '',
   glossQuery: '',
@@ -175,9 +176,16 @@ export async function renderBotanyView(root, params) {
 // Sub-tab 1 & 2: Botany for Gardeners (Brian Capon)
 // ============================================================================
 function renderCourseOverview(root, course) {
+  const books = course._books || [];
   if (!ui.expandedParts) {
-    const defPart = course.parts?.[1]?.id || course.parts?.[0]?.id;
-    ui.expandedParts = new Set(defPart ? [defPart] : []);
+    const defIds = [];
+    const caponPart = course.parts?.[1]?.id || course.parts?.[0]?.id;
+    if (caponPart) defIds.push(caponPart);
+    // Keep compact 1-part HK reference books expanded so their sections are immediately visible
+    for (const bk of books) {
+      if (bk.parts.length === 1 && bk.parts[0]?.id) defIds.push(bk.parts[0].id);
+    }
+    ui.expandedParts = new Set(defIds);
   }
   const flat = course._flatSections || [];
   const totalSec = flat.length;
@@ -185,10 +193,12 @@ function renderCourseOverview(root, course) {
   const pct = totalSec ? Math.round((readCount / totalSec) * 100) : 0;
   const glossCount = course.glossary?.length || 0;
   const qLow = (ui.query || '').trim().toLowerCase();
+  const visibleBooks = ui.selectedBook === 'all' ? books : books.filter((b) => b.id === ui.selectedBook);
+  const scopedFlat = ui.selectedBook === 'all' ? flat : flat.filter((s) => s.bookId === ui.selectedBook);
 
   let bodyHtml = '';
   if (qLow) {
-    const hits = flat.filter((s) => s._q.includes(qLow));
+    const hits = scopedFlat.filter((s) => s._q.includes(qLow));
     if (!hits.length) {
       bodyHtml = `<div class="empty-state">課堂原文暫無包含「${esc(ui.query)}」的章節。</div>`;
     } else {
@@ -211,9 +221,10 @@ function renderCourseOverview(root, course) {
             return `
               <article class="card botany-search-hit" data-open-sec="${esc(s.id)}" style="cursor:pointer; padding:12px 14px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <div>
+                  <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                    <span class="badge badge-both" style="font-size:0.72rem;">${esc(s.bookIcon || '📘')} ${esc(s.bookTitle || '')}</span>
                     <strong style="color:var(--primary); font-size:0.96rem;">${read ? '✅ ' : ''}${esc(s.t)}</strong>
-                    <span style="font-size:0.78rem; color:var(--ink-3); margin-left:6px;">${esc(s.chapterTitle)} · p.${s.p}</span>
+                    <span style="font-size:0.78rem; color:var(--ink-3);">${esc(s.chapterTitle)} · p.${s.p}</span>
                   </div>
                   <span class="badge badge-sz">~${s.min} min · ${s.wc} words</span>
                 </div>
@@ -224,46 +235,72 @@ function renderCourseOverview(root, course) {
     }
   } else {
     bodyHtml = `
-      <div style="display:grid; gap:14px;">
-        ${(course.parts || []).map((part) => {
-          const partSecs = part.chapters.flatMap((c) => c.sections);
-          const partRead = partSecs.filter((s) => isBotanyRead(s.id)).length;
-          const isOpen = ui.expandedParts.has(part.id);
+      <div style="display:grid; gap:18px;">
+        ${visibleBooks.map((bk) => {
+          const bkSecs = bk.sections || [];
+          const bkRead = bkSecs.filter((s) => isBotanyRead(s.id)).length;
+          const bkPct = bkSecs.length ? Math.round((bkRead / bkSecs.length) * 100) : 0;
           return `
-            <details class="card botany-part-card" data-part-id="${esc(part.id)}" ${isOpen ? 'open' : ''}>
-              <summary class="botany-part-summary">
-                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <strong style="font-size:1.02rem; color:var(--primary);">${esc(part.t)}</strong>
-                  <span class="badge badge-sz">${part.chapters.length} ${part.chapters.length === 1 ? 'Chapter' : 'Chapters'} · ${partSecs.length} ${partSecs.length === 1 ? 'Section' : 'Sections'}</span>
+            <section class="botany-book-group" data-book-id="${esc(bk.id)}">
+              <div class="botany-book-header">
+                <div style="min-width:0; flex:1;">
+                  <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <h2 style="margin:0; font-size:1.06rem; color:var(--primary);">${esc(bk.icon)} ${esc(bk.title)}</h2>
+                    <span class="badge badge-sz">${bk.parts.length > 1 ? `${bk.parts.length} 單元 · ` : ''}${bkSecs.length} 節</span>
+                  </div>
+                  <div style="font-size:0.78rem; color:var(--ink-3); margin-top:2px;">${esc(bk.author)}</div>
                 </div>
-                <span class="badge ${partRead === partSecs.length && partSecs.length > 0 ? 'badge-native' : 'badge-hk'}">
-                  ${partRead} / ${partSecs.length} 已讀
-                </span>
-              </summary>
-              <div class="botany-chapters-wrap">
-                ${part.chapters.map((ch) => {
-                  const chRead = ch.sections.filter((s) => isBotanyRead(s.id)).length;
+                <div class="botany-book-prog">
+                  <span class="badge ${bkRead === bkSecs.length && bkSecs.length > 0 ? 'badge-native' : 'badge-hk'}">${bkRead} / ${bkSecs.length} 已讀 (${bkPct}%)</span>
+                  <div class="prog-bar-wrap" style="width:110px; height:6px; margin-top:4px;">
+                    <div class="prog-bar-fill" style="width:${bkPct}%;"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div style="display:grid; gap:11px;">
+                ${bk.parts.map((part) => {
+                  const partSecs = part.chapters.flatMap((c) => c.sections);
+                  const partRead = partSecs.filter((s) => isBotanyRead(s.id)).length;
+                  const isOpen = ui.expandedParts.has(part.id);
                   return `
-                    <div class="botany-chapter-block">
-                      <div class="botany-chapter-head">
-                        <span class="botany-chapter-title">${ch.num ? `Chapter ${ch.num} · ` : ''}${esc(ch.t)}</span>
-                        <span style="font-size:0.76rem; color:var(--ink-3);">p.${ch.p} · ${chRead}/${ch.sections.length} 已讀</span>
-                      </div>
-                      <div class="botany-sec-list">
-                        ${ch.sections.map((sec) => {
-                          const done = isBotanyRead(sec.id);
+                    <details class="card botany-part-card" data-part-id="${esc(part.id)}" ${isOpen ? 'open' : ''}>
+                      <summary class="botany-part-summary">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                          <strong style="font-size:0.98rem; color:var(--primary);">${esc(part.t)}</strong>
+                          <span class="badge badge-sz">${part.chapters.length} ${part.chapters.length === 1 ? 'Chapter' : 'Chapters'} · ${partSecs.length} ${partSecs.length === 1 ? 'Section' : 'Sections'}</span>
+                        </div>
+                        <span class="badge ${partRead === partSecs.length && partSecs.length > 0 ? 'badge-native' : 'badge-hk'}">
+                          ${partRead} / ${partSecs.length} 已讀
+                        </span>
+                      </summary>
+                      <div class="botany-chapters-wrap">
+                        ${part.chapters.map((ch) => {
+                          const chRead = ch.sections.filter((s) => isBotanyRead(s.id)).length;
                           return `
-                            <button type="button" class="botany-sec-item ${done ? 'is-read' : ''}" data-open-sec="${esc(sec.id)}">
-                              <span class="botany-sec-status" aria-hidden="true">${done ? '✅' : '○'}</span>
-                              <span class="botany-sec-name">${esc(sec.t)}</span>
-                              <span class="botany-sec-meta">p.${sec.p} · ~${sec.min} min</span>
-                            </button>`;
+                            <div class="botany-chapter-block">
+                              <div class="botany-chapter-head">
+                                <span class="botany-chapter-title">${ch.num ? `Chapter ${ch.num} · ` : ''}${esc(ch.t)}</span>
+                                <span style="font-size:0.76rem; color:var(--ink-3);">p.${ch.p} · ${chRead}/${ch.sections.length} 已讀</span>
+                              </div>
+                              <div class="botany-sec-list">
+                                ${ch.sections.map((sec) => {
+                                  const done = isBotanyRead(sec.id);
+                                  return `
+                                    <button type="button" class="botany-sec-item ${done ? 'is-read' : ''}" data-open-sec="${esc(sec.id)}">
+                                      <span class="botany-sec-status" aria-hidden="true">${done ? '✅' : '○'}</span>
+                                      <span class="botany-sec-name">${esc(sec.t)}</span>
+                                      <span class="botany-sec-meta">p.${sec.p} · ~${sec.min} min</span>
+                                    </button>`;
+                                }).join('')}
+                              </div>
+                            </div>`;
                         }).join('')}
                       </div>
-                    </div>`;
+                    </details>`;
                 }).join('')}
               </div>
-            </details>`;
+            </section>`;
         }).join('')}
       </div>`;
   }
@@ -292,9 +329,18 @@ function renderCourseOverview(root, course) {
 
       <div class="search-box">
         <input id="botany-search" class="search-input" type="search" value="${esc(ui.query)}"
-          placeholder="搜尋英文課程章節或關鍵字… 如：meristem, photosynthesis, xylem, auxin, dormancy, pollination" autocomplete="off" />
+          placeholder="搜尋課程章節或關鍵字… 如：meristem, photosynthesis, 樹皮, rhizome, Bentham" autocomplete="off" />
         ${ui.query ? `<button type="button" id="botany-search-clear" class="search-clear">×</button>` : ''}
       </div>
+
+      ${books.length > 1 ? `
+        <div class="pill-bar botany-book-bar" id="botany-book-bar" style="margin-top:10px;">
+          <button type="button" class="pill ${ui.selectedBook === 'all' ? 'active' : ''}" data-bbook="all">📚 全部書籍 (${books.length} 本 · ${totalSec} 節)</button>
+          ${books.map((bk) => `
+            <button type="button" class="pill ${ui.selectedBook === bk.id ? 'active' : ''}" data-bbook="${esc(bk.id)}">
+              ${esc(bk.icon)} ${esc(bk.title)} (${bk.sections.length})
+            </button>`).join('')}
+        </div>` : ''}
     </div>
 
     ${bodyHtml}
@@ -302,9 +348,16 @@ function renderCourseOverview(root, course) {
 
   bindSubTabSwitch(root);
 
+  root.querySelector('#botany-book-bar')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-bbook]');
+    if (!b) return;
+    ui.selectedBook = b.dataset.bbook;
+    renderCourseOverview(root, course);
+  });
+
   root.querySelector('#btn-botany-random')?.addEventListener('click', () => {
-    const unread = flat.filter((s) => !isBotanyRead(s.id));
-    const pool = unread.length ? unread : flat;
+    const unread = scopedFlat.filter((s) => !isBotanyRead(s.id));
+    const pool = unread.length ? unread : scopedFlat;
     if (!pool.length) return;
     const picked = pool[Math.floor(Math.random() * pool.length)];
     ui.activeSecId = picked.id;
@@ -374,6 +427,8 @@ function renderSectionReader(root, course, sec) {
     <article class="card botany-reader">
       <header class="botany-reader-head">
         <div class="botany-reader-crumb">
+          <span class="badge badge-both" style="font-size:0.72rem; margin-right:2px;">${esc(sec.bookIcon || '📘')} ${esc(sec.bookTitle || '')}</span>
+          <span>›</span>
           <span>${esc(sec.partTitle)}</span>
           <span>›</span>
           <span>${sec.chapterNum ? `Chapter ${sec.chapterNum}: ` : ''}${esc(sec.chapterTitle)}</span>

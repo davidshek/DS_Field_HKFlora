@@ -62,6 +62,7 @@ export const state = {
   botanyCourse: null,
   hkNaturalist: null,
   hkClassics: null,
+  kubitzki: null,
   mabberley: null,
   mabByKey: null,
   mabAuthorByKey: null,
@@ -1138,6 +1139,29 @@ export async function loadAndApplyKfbgVault() {
     } catch (_) {}
   }
 
+  // 5D. Tag HK Classics (1861 Bentham, 1912 Dunn & Tutcher, 1978 Edie Ferns) onto in-memory index for instant #/browse filtering (v3.13.0)
+  const clsIdx = kfbg.hkClassicsIndex;
+  if (clsIdx) {
+    const applyCls = (bookObj, flag) => {
+      if (!bookObj) return;
+      for (const fid of bookObj.f || []) {
+        const f = state.famById.get(fid);
+        if (f) { f[flag] = 1; f.clsAny = 1; }
+      }
+      for (const gid of bookObj.g || []) {
+        const g = state.genById.get(gid);
+        if (g) { g[flag] = 1; g.clsAny = 1; }
+      }
+      for (const sid of bookObj.s || []) {
+        const s = state.spById.get(sid);
+        if (s) { s[flag] = 1; s.clsAny = 1; }
+      }
+    };
+    applyCls(clsIdx.bentham, 'cls1861');
+    applyCls(clsIdx.kwangtung, 'cls1912');
+    applyCls(clsIdx.edie, 'cls1978');
+  }
+
   // 6. Overlay already-loaded lazy caches if user unlocked mid-session
   if (state.familiesDetail && kfbg.familiesDetail) {
     Object.assign(state.familiesDetail, kfbg.familiesDetail);
@@ -1322,6 +1346,36 @@ export function lookupHkClassicsForTaxon(rank, id) {
   const bentham = cls.bentham1861?.[bucket]?.[id] || null;
   if (!edie && !kwangtung && !bentham) return null;
   return { edie, kwangtung, bentham };
+}
+
+let _kubitzkiPromise = null;
+
+/** v3.13.0: Lazy-decrypt Kubitzki 15-Vol 《The Families and Genera of Vascular Plants》 (vault_kubitzki.enc) */
+export async function getKubitzki() {
+  if (!isVaultUnlocked()) return null;
+  if (state.kubitzki) return state.kubitzki;
+  if (!_kubitzkiPromise) {
+    _kubitzkiPromise = decryptVaultAsset('./data/vault_kubitzki.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        state.kubitzki = raw;
+        return raw;
+      })
+      .finally(() => {
+        _kubitzkiPromise = null;
+      });
+  }
+  return _kubitzkiPromise;
+}
+
+/** Lookup Kubitzki Vols. 1–15 entry for a Family or Genus (with volMeta). */
+export function lookupKubitzkiForTaxon(rank, id) {
+  const kb = state.kubitzki;
+  if (!kb || !id) return null;
+  const rec = rank === 'family' ? kb.families?.[id] : (rank === 'genus' ? kb.genera?.[id] : null);
+  if (!rec) return null;
+  const vm = kb.volMeta?.[String(rec.v)] || null;
+  return { rec, volMeta: vm, source: kb.source || '' };
 }
 
 export async function getTopKeys() {
@@ -1605,20 +1659,35 @@ export async function getBotanyCourse() {
     if (!raw) return null;
     const flatSections = [];
     const secById = new Map();
+    const bookMap = new Map();
     for (const part of raw.parts || []) {
+      const bookId = part.bookId || 'capon';
+      const bookTitle = part.bookTitle || 'Botany for Gardeners';
+      const bookAuthor = part.bookAuthor || 'Brian Capon (Revised Ed., Timber Press, 2005)';
+      const bookIcon = part.bookIcon || '📗';
+      if (!bookMap.has(bookId)) {
+        bookMap.set(bookId, { id: bookId, title: bookTitle, author: bookAuthor, icon: bookIcon, parts: [], sections: [] });
+      }
+      const bkObj = bookMap.get(bookId);
+      bkObj.parts.push(part);
       for (const ch of part.chapters || []) {
         for (const sec of ch.sections || []) {
           const rec = {
             ...sec,
+            bookId,
+            bookTitle,
+            bookAuthor,
+            bookIcon,
             partId: part.id,
             partTitle: part.t,
             partSrc: part.src || '',
             chapterId: ch.id,
             chapterNum: ch.num,
             chapterTitle: ch.t,
-            _q: `${sec.t || ''} ${ch.t || ''} ${part.t || ''} ${sec.d || ''}`.toLowerCase(),
+            _q: `${sec.t || ''} ${ch.t || ''} ${part.t || ''} ${bookTitle} ${sec.d || ''}`.toLowerCase(),
           };
           flatSections.push(rec);
+          bkObj.sections.push(rec);
           secById.set(rec.id, rec);
         }
       }
@@ -1633,7 +1702,13 @@ export async function getBotanyCourse() {
       _k: (g.t || '').toLowerCase(),
       _q: `${(g.t || '').toLowerCase()} ${(g.d || '').toLowerCase()}`,
     }));
-    state.botanyCourse = { ...raw, _flatSections: flatSections, _secById: secById, glossary };
+    state.botanyCourse = {
+      ...raw,
+      _books: Array.from(bookMap.values()),
+      _flatSections: flatSections,
+      _secById: secById,
+      glossary,
+    };
   }
   return state.botanyCourse;
 }

@@ -181,6 +181,12 @@ export function openSightingModal(initial = {}, onSaved = null) {
         body.querySelector('#sg-lng').value = lng;
         showToast(`已選定地圖位置：${lat.toFixed(5)}, ${lng.toFixed(5)}`, 1600);
       },
+      onGpsError: (msg) => showToast(msg, 3400),
+      onGpsStateChange: (mode, pos) => {
+        if (mode === 'locating') showToast('📡 正在定位現時位置（行山無網亦可用手機 GPS）…', 1800);
+        else if (mode === 'follow' && pos) showToast(`🎯 GPS 實時定位成功（±${Math.round(pos.accuracy)}m）`, 2000);
+        else if (mode === 'off') showToast('已停止實時 GPS 定位追蹤', 1500);
+      },
     });
 
     body.querySelectorAll('[data-sg-shot]').forEach((b) => {
@@ -1502,7 +1508,7 @@ function renderMapTab(body, root) {
   body.innerHTML = `
     <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; justify-content:space-between; margin-bottom:10px;">
       <span style="font-size:0.84rem; color:var(--ink-2);">共顯示 <strong>${filtered.length}</strong> 個植物座標標記點</span>
-      <span style="font-size:0.8rem; color:var(--ink-3);">點擊地圖標記睇相片、已影部位、詳情及一鍵導航</span>
+      <span style="font-size:0.8rem; color:var(--ink-3);">按右上角 <strong>🎯</strong> 開／關實時 GPS 定位 · 點擊標記睇相片與導航</span>
     </div>
     <div id="hk-main-map"></div>
     ${!filtered.length ? `
@@ -1530,6 +1536,12 @@ function renderMapTab(body, root) {
     zoom: focusRec ? 15 : 11,
     markers,
     onMarkerClick: (m) => showPopup(activeMap, m.data, root),
+    onGpsError: (msg) => showToast(msg, 3400),
+    onGpsStateChange: (mode, pos) => {
+      if (mode === 'locating') showToast('📡 正在取得現時 GPS 定位（行山離線亦可用手機 GPS）…', 1800);
+      else if (mode === 'follow' && pos) showToast(`🎯 已開啟實時 GPS 跟隨（精準度 ±${Math.round(pos.accuracy)}m）`, 2200);
+      else if (mode === 'off') showToast('已停止實時 GPS 定位追蹤', 1600);
+    },
   });
 
   if (focusRec) showPopup(activeMap, focusRec, root);
