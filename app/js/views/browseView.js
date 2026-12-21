@@ -195,9 +195,8 @@ export async function renderBrowseView(root, params) {
                 .join('')}
             </select>
           ` : ''}
-          ${unlocked && clsCntAny ? `
+          ${unlocked && (clsCnt1861 || clsCnt1912 || clsCnt1978) ? `
             <span class="pill-divider" aria-hidden="true"></span>
-            <button type="button" class="pill pill-classic ${ui.classicBook === 'any' ? 'active' : ''}" data-filter="cls_any" title="篩選收錄於 1861 / 1912 / 1978 任一部經典香港英文植物誌的科／屬／種">🏛️ 經典三書 (${clsCntAny})</button>
             ${clsCnt1861 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1861' ? 'active' : ''}" data-filter="cls_1861" title="Bentham (1861) Flora Hongkongensis">📜 1861 (${clsCnt1861})</button>` : ''}
             ${clsCnt1912 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1912' ? 'active' : ''}" data-filter="cls_1912" title="Dunn & Tutcher (1912) Flora of Kwangtung and Hongkong">📜 1912 (${clsCnt1912})</button>` : ''}
             ${clsCnt1978 ? `<button type="button" class="pill pill-classic ${ui.classicBook === '1978' ? 'active' : ''}" data-filter="cls_1978" title="H. H. Edie (1978) Ferns of Hong Kong">🌿 1978 (${clsCnt1978})</button>` : ''}

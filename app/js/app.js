@@ -142,7 +142,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.14.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.14.1'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>

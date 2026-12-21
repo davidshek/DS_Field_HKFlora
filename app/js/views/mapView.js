@@ -289,7 +289,7 @@ export async function renderMapView(root, params) {
     </div>
 
     <!-- Unified Map Search Bar -->
-    <div class="card map-search-card" style="padding:10px 13px; margin-bottom:10px; position:relative;">
+    <div id="omap-search-card" class="card map-search-card" style="padding:10px 13px; margin-bottom:10px; position:relative;">
       <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
         <div class="search-box" style="flex:1; min-width:220px;">
           <input id="omap-search" class="search-input" type="search" value="${esc(viewState.searchQuery)}"
@@ -348,8 +348,13 @@ export async function renderMapView(root, params) {
       </div>
     </section>
 
-    <!-- Map Canvas Container + Dynamic Status Strip -->
-    <div style="position:relative;">
+    <!-- Map Canvas Container + Dynamic Status Strip + Fullscreen Floating HUD -->
+    <div id="omap-stage-wrap" style="position:relative;">
+      <div id="omap-fs-hud" class="omap-fs-hud" hidden>
+        <button type="button" id="fs-btn-drawer" class="btn btn-sm btn-primary">🗂️ 圖層 (<span id="fs-active-lyr-cnt">${getActiveLayerCount()}</span>/29)</button>
+        <button type="button" id="fs-btn-search" class="btn btn-sm btn-soft">🔍 搜尋</button>
+        <button type="button" id="fs-btn-exit" class="btn btn-sm">✕ 退出全螢幕</button>
+      </div>
       <div id="omap-canvas-host" class="omap-tall-host"></div>
       <div id="omap-status-chip" class="omap-status-chip" hidden></div>
     </div>
@@ -359,6 +364,10 @@ export async function renderMapView(root, params) {
   `;
 
   const hostEl = root.querySelector('#omap-canvas-host');
+  const stageWrapEl = root.querySelector('#omap-stage-wrap');
+  const fsHudEl = root.querySelector('#omap-fs-hud');
+  const fsCntEl = root.querySelector('#fs-active-lyr-cnt');
+  const searchCardEl = root.querySelector('#omap-search-card');
   const drawerEl = root.querySelector('#omap-drawer');
   const cntEl = root.querySelector('#active-lyr-cnt');
   const statusChip = root.querySelector('#omap-status-chip');
@@ -366,6 +375,7 @@ export async function renderMapView(root, params) {
   const liveBannerEl = root.querySelector('#omap-live-banner');
   const searchInp = root.querySelector('#omap-search');
   const searchResEl = root.querySelector('#omap-search-results');
+  let fsSearchOpen = false;
 
   const setStatusChip = (msg) => {
     if (!statusChip) return;
@@ -408,7 +418,9 @@ export async function renderMapView(root, params) {
   };
 
   const syncDrawerCheckboxes = () => {
-    if (cntEl) cntEl.textContent = String(getActiveLayerCount());
+    const cntStr = String(getActiveLayerCount());
+    if (cntEl) cntEl.textContent = cntStr;
+    if (fsCntEl) fsCntEl.textContent = cntStr;
     drawerEl.querySelectorAll('input[data-lyr]').forEach((cb) => {
       const on = isLayerOn(cb.dataset.lyr);
       cb.checked = on;
@@ -520,6 +532,7 @@ export async function renderMapView(root, params) {
             shape: def.shape,
             minZoom: def.minZoom || 9,
             label: item.t,
+            labelMinZoom: (def.key === 'treewalks' || def.key === 'country_parks' || def.key === 'geopark_vc') ? 15 : 17,
             highlight: viewState.highlightId === item.id,
             data: { layerKey: def.key, item },
           });
@@ -541,6 +554,7 @@ export async function renderMapView(root, params) {
           shape: 'circle',
           minZoom: 14,
           label: item.t,
+          labelMinZoom: 18,
           highlight: viewState.highlightId === item.id,
           data: { layerKey: lk, item },
         });
@@ -559,6 +573,7 @@ export async function renderMapView(root, params) {
           shape: 'circle',
           minZoom: 9,
           label: item.t,
+          labelMinZoom: 18,
           highlight: viewState.highlightId === item.id,
           data: { layerKey: item.layerKey, item, fromLiveSp: true },
         });
@@ -699,6 +714,87 @@ export async function renderMapView(root, params) {
     mapInst.popupSlot.querySelector('#omp-close')?.addEventListener('click', () => (mapInst.popupSlot.innerHTML = ''));
   };
 
+  // Multi-tree overlap / dense cluster picker popup (v3.14.1)
+  const showMultiPoiPopup = (dots, headingText = '') => {
+    if (!mapInst || !dots?.length) return;
+    // Summarize top species names inside this group for instant scanning
+    const spCounts = new Map();
+    for (const dt of dots) {
+      const nm = dt.data?.item?.t || dt.label || '樹木';
+      spCounts.set(nm, (spCounts.get(nm) || 0) + 1);
+    }
+    const summaryChips = Array.from(spCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([nm, cnt]) => `<span class="badge badge-sz">${esc(nm)}${cnt > 1 ? ` ×${cnt}` : ''}</span>`)
+      .join('');
+
+    const shown = dots.slice(0, 40);
+    const avgLat = dots.reduce((acc, d) => acc + d.lat, 0) / dots.length;
+    const avgLng = dots.reduce((acc, d) => acc + d.lng, 0) / dots.length;
+
+    mapInst.popupSlot.innerHTML = `
+      <div class="map-popup map-popup-multi">
+        <div style="flex:1; min-width:0;">
+          <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+            <div style="font-weight:800; font-size:0.95rem; color:var(--primary);">
+              📍 ${esc(headingText || `此處附近共有 ${dots.length} 棵樹／項目`)}
+            </div>
+            <div style="display:inline-flex; gap:6px; align-items:center;">
+              ${mapInst.zoom < 21 ? `<button type="button" class="btn btn-sm btn-soft" id="omp-zoom-in-cluster" style="min-height:24px; padding:1px 8px; font-size:0.74rem;">🔍 再放大散開</button>` : ''}
+              <button type="button" class="btn-close" id="omp-close" style="width:26px; height:26px; font-size:1rem;">&times;</button>
+            </div>
+          </div>
+          ${dots.length > 3 ? `<div class="pill-bar" style="gap:4px; margin-top:5px;">${summaryChips}</div>` : ''}
+          <div class="map-multi-list">
+            ${shown.map((dt, idx) => {
+              const item = dt.data?.item || {};
+              const lk = dt.data?.layerKey || '';
+              const def = LAYER_BY_KEY.get(lk);
+              let matchedSp = item.spId ? state.spById.get(item.spId) : null;
+              if (!matchedSp && (lk === 'treewalks' || lk === 'ovt' || LIVE_TREE_SOURCES[lk])) {
+                matchedSp = matchSpeciesBySciOrZh(item.en, item.t);
+              }
+              return `
+                <div class="map-multi-row">
+                  <span class="map-lyr-swatch" style="background:${dt.color || '#15803D'}; margin-top:4px;"></span>
+                  <div style="flex:1; min-width:0;">
+                    <div style="font-weight:700; font-size:0.86rem; color:var(--ink);">
+                      ${esc(item.t || dt.label || '項目')}
+                      ${item.en && item.en !== item.t ? `<span class="sci-name" style="font-weight:400; font-size:0.78rem; color:var(--ink-3); margin-left:4px;">${esc(item.en)}</span>` : ''}
+                    </div>
+                    <div style="font-size:0.75rem; color:var(--ink-3);">
+                      ${def ? esc(def.label) : ''}${item.sub ? ` · ${esc(item.sub)}` : ''}${item.ext ? ` · ${esc(item.ext)}` : ''}
+                    </div>
+                  </div>
+                  <div style="display:inline-flex; gap:4px; flex-shrink:0;">
+                    <button type="button" class="btn btn-sm" data-multi-focus="${idx}" style="min-height:26px; padding:2px 7px; font-size:0.74rem;">🎯</button>
+                    ${matchedSp ? `<a href="${taxonUrl('species', matchedSp.id)}" class="btn btn-sm btn-primary" style="min-height:26px; padding:2px 8px; font-size:0.74rem;">詳情 →</a>` : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+            ${dots.length > shown.length ? `<div style="font-size:0.76rem; color:var(--ink-3); text-align:center; padding:6px;">尚有 ${dots.length - shown.length} 項，請按「🔍 再放大散開」細看個別位置。</div>` : ''}
+          </div>
+        </div>
+      </div>`;
+
+    mapInst.popupSlot.querySelector('#omp-close')?.addEventListener('click', () => (mapInst.popupSlot.innerHTML = ''));
+    mapInst.popupSlot.querySelector('#omp-zoom-in-cluster')?.addEventListener('click', () => {
+      mapInst.popupSlot.innerHTML = '';
+      mapInst.setCenter(avgLat, avgLng, Math.min(21, mapInst.zoom + 2));
+    });
+    mapInst.popupSlot.querySelectorAll('[data-multi-focus]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const dt = shown[Number(btn.dataset.multiFocus)];
+        if (!dt) return;
+        viewState.highlightId = dt.id;
+        await syncAllMapLayers();
+        mapInst.setCenter(dt.lat, dt.lng, Math.max(mapInst.zoom, 20));
+        showFeaturePopup('poi', dt);
+      });
+    });
+  };
+
   const showSightingPopup = (sg) => {
     if (!mapInst || !sg) return;
     mapInst.popupSlot.innerHTML = `
@@ -731,13 +827,46 @@ export async function renderMapView(root, params) {
     });
   };
 
-  // Instantiate HKMapWidget
+  const syncFullscreenOverlays = (isFs) => {
+    if (fsHudEl) fsHudEl.hidden = !isFs;
+    stageWrapEl?.classList.toggle('is-fs-active', isFs);
+    drawerEl?.classList.toggle('is-fs-overlay', isFs);
+    searchCardEl?.classList.toggle('is-fs-overlay', isFs);
+    if (!isFs) {
+      fsSearchOpen = false;
+      searchCardEl?.classList.remove('is-fs-open');
+    } else {
+      viewState.drawerOpen = false;
+      drawerEl.hidden = true;
+      fsSearchOpen = false;
+      searchCardEl?.classList.remove('is-fs-open');
+    }
+  };
+
+  // Instantiate HKMapWidget with z21 zoom, fullscreen & automatic dense-tree clustering
   mapInst = new HKMapWidget(hostEl, {
     lat: 22.355,
     lng: 114.145,
     zoom: 11,
+    allowFullscreen: true,
+    enableClustering: true,
+    clusterMaxZoom: 18,
+    clusterRadiusPx: 34,
     onMarkerClick: (m) => showSightingPopup(m.data),
     onFeatureClick: (kind, feat) => showFeaturePopup(kind, feat),
+    onClusterClick: (cl) => {
+      const span = Math.max(cl.bb[2] - cl.bb[0], cl.bb[3] - cl.bb[1]);
+      if (mapInst.zoom < 19 && span > 0.00018) {
+        mapInst.popupSlot.innerHTML = '';
+        mapInst.setCenter(cl.lat, cl.lng, Math.min(20, mapInst.zoom + 2));
+      } else {
+        showMultiPoiPopup(cl.items, `此區域群組共有 ${cl.count} 棵樹／項目`);
+      }
+    },
+    onMultiPoiClick: (nearbyDots) => {
+      showMultiPoiPopup(nearbyDots, `此處重疊共 ${nearbyDots.length} 棵樹／項目`);
+    },
+    onFullscreenChange: (isFs) => syncFullscreenOverlays(isFs),
     onViewportIdle: (bounds) => refreshViewportLiveTrees(bounds),
     onGpsError: (msg) => showToast(msg, 3400),
     onGpsStateChange: (mode, pos) => {
@@ -745,6 +874,24 @@ export async function renderMapView(root, params) {
       else if (mode === 'follow' && pos) showToast(`🎯 已開啟實時 GPS 跟隨（±${Math.round(pos.accuracy)}m）`, 2200);
       else if (mode === 'off') showToast('已停止實時 GPS 定位追蹤', 1600);
     },
+  });
+
+  // Fullscreen HUD controls
+  root.querySelector('#fs-btn-drawer')?.addEventListener('click', () => {
+    fsSearchOpen = false;
+    searchCardEl?.classList.remove('is-fs-open');
+    viewState.drawerOpen = !viewState.drawerOpen;
+    drawerEl.hidden = !viewState.drawerOpen;
+  });
+  root.querySelector('#fs-btn-search')?.addEventListener('click', () => {
+    viewState.drawerOpen = false;
+    drawerEl.hidden = true;
+    fsSearchOpen = !fsSearchOpen;
+    searchCardEl?.classList.toggle('is-fs-open', fsSearchOpen);
+    if (fsSearchOpen) setTimeout(() => searchInp?.focus(), 40);
+  });
+  root.querySelector('#fs-btn-exit')?.addEventListener('click', () => {
+    mapInst?.toggleFullscreen(false);
   });
 
   // Bind Drawer Toggle & Presets
@@ -894,6 +1041,10 @@ export async function renderMapView(root, params) {
       btn.addEventListener('click', async () => {
         const h = hits[Number(btn.dataset.hitIdx)];
         searchResEl.hidden = true;
+        if (mapInst?.isFullscreen) {
+          fsSearchOpen = false;
+          searchCardEl?.classList.remove('is-fs-open');
+        }
         if (!h) return;
         if (h.kind === 'sighting') {
           setLayerOn('sightings', true);

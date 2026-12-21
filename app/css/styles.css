@@ -3069,3 +3069,126 @@ mark.hl {
   background: var(--bg-alt);
   border: 1px dashed var(--border-strong);
 }
+
+/* ==========================================================================
+   v3.14.1: Full-Screen Map Mode (iOS PWA compatible) & Multi-Tree Overlap Picker
+   ========================================================================== */
+body.has-map-fullscreen {
+  overflow: hidden !important;
+}
+.map-btn-fs.is-active {
+  background: var(--primary);
+  color: #FFFDF9;
+  border-color: var(--primary);
+}
+.map-shell.is-fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  height: 100vh;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: none !important;
+  z-index: 9999 !important;
+  margin: 0 !important;
+}
+@supports (height: 100dvh) {
+  .map-shell.is-fullscreen {
+    height: 100dvh !important;
+  }
+}
+.map-shell.is-fullscreen .map-layer-bar {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: 10px;
+}
+.map-shell.is-fullscreen .map-controls {
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  right: 10px;
+}
+.map-shell.is-fullscreen .map-popup {
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  max-width: 540px;
+}
+.omap-fs-hud {
+  position: fixed;
+  top: calc(48px + env(safe-area-inset-top, 0px));
+  left: 10px;
+  z-index: 10008;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(255, 253, 249, 0.92);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(6px);
+}
+[data-theme="dark"] .omap-fs-hud {
+  background: rgba(22, 34, 29, 0.92);
+}
+.omap-fs-hud[hidden] {
+  display: none !important;
+}
+.omap-stage-wrap.is-fs-active .omap-status-chip,
+#omap-stage-wrap.is-fs-active .omap-status-chip {
+  position: fixed;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  left: 10px;
+  z-index: 10006;
+}
+.map-layer-drawer.is-fs-overlay {
+  position: fixed !important;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  left: 12px;
+  right: 12px;
+  max-width: 1120px;
+  margin: 0 auto;
+  max-height: calc(100dvh - 125px);
+  overflow-y: auto;
+  z-index: 10020;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34);
+}
+.map-search-card.is-fs-overlay {
+  display: none;
+}
+.map-search-card.is-fs-overlay.is-fs-open {
+  display: block;
+  position: fixed !important;
+  top: calc(96px + env(safe-area-inset-top, 0px));
+  left: 12px;
+  right: 12px;
+  max-width: 780px;
+  margin: 0 auto;
+  z-index: 10020;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.34);
+}
+
+/* Multi-tree overlap / dense cluster scrollable picker popup */
+.map-popup-multi {
+  max-width: 520px;
+  width: calc(100% - 24px);
+}
+.map-multi-list {
+  margin-top: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  display: grid;
+  gap: 5px;
+  padding-right: 2px;
+}
+.map-multi-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.map-multi-row:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}

@@ -3853,7 +3853,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.14.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.14.1"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3903,7 +3903,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.14.0",
+        "appVersion": "3.14.1",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),

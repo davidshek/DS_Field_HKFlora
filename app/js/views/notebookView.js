@@ -1544,7 +1544,7 @@ function renderMapTab(body, root) {
       <span style="font-size:0.84rem; color:var(--ink-2);">共顯示 <strong>${filtered.length}</strong> 個植物座標標記點</span>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         ${isVaultUnlocked() ? `<a href="#/map" class="btn btn-sm btn-primary">🗺️ 開啟全港 29 圖層郊野與樹木地圖 →</a>` : ''}
-        <span style="font-size:0.8rem; color:var(--ink-3);">按右上角 <strong>🎯</strong> 開／關實時 GPS 定位</span>
+        <span style="font-size:0.8rem; color:var(--ink-3);">按右上角 <strong>⛶</strong> 全螢幕 · <strong>🎯</strong> 實時 GPS 定位</span>
       </div>
     </div>
     <div id="hk-main-map"></div>

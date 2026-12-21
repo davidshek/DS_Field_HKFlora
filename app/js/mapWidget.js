@@ -9,25 +9,31 @@
  *   and marker click callbacks.
  */
 
+const MAX_ZOOM = 21;
+
 const TILE_LAYERS = {
   osm: {
     label: '標準地圖',
     attrib: '© OpenStreetMap contributors',
+    maxNativeZoom: 19,
     url: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
   },
   topo: {
     label: '行山等高線',
     attrib: '© OpenTopoMap (CC-BY-SA)',
+    maxNativeZoom: 17,
     url: (z, x, y) => `https://a.tile.opentopomap.org/${z}/${x}/${y}.png`,
   },
   hk: {
     label: '香港地政圖',
     attrib: '© Hong Kong Lands Department',
+    maxNativeZoom: 20,
     url: (z, x, y) => `https://mapapi.geodata.gov.hk/gs/api/v1.0.0/xyz/basemap/wgs84/${z}/${x}/${y}.png`,
   },
   offline: {
     label: '純離線輪廓',
     attrib: 'HK Vector Offline Grid',
+    maxNativeZoom: 21,
     url: null,
   },
 };
@@ -100,10 +106,20 @@ export class HKMapWidget {
     this.onPick = opts.onPick || null;
     this.onMarkerClick = opts.onMarkerClick || null;
     this.onFeatureClick = opts.onFeatureClick || null;
+    this.onClusterClick = opts.onClusterClick || null;
+    this.onMultiPoiClick = opts.onMultiPoiClick || null;
     this.onViewportIdle = opts.onViewportIdle || null;
+    this.onFullscreenChange = opts.onFullscreenChange || null;
     this.onGpsUpdate = opts.onGpsUpdate || null;
     this.onGpsError = opts.onGpsError || null;
     this.onGpsStateChange = opts.onGpsStateChange || null;
+    this.allowFullscreen = opts.allowFullscreen ?? !opts.compact;
+    this.isFullscreen = false;
+    this.enableClustering = !!opts.enableClustering;
+    this.clusterMaxZoom = opts.clusterMaxZoom ?? 18;
+    this.clusterRadiusPx = opts.clusterRadiusPx ?? 34;
+    this._renderedClusters = [];
+    this._renderedDots = [];
     this.tileCache = new Map();
     this._dragging = false;
     this._moved = false;
@@ -114,6 +130,11 @@ export class HKMapWidget {
     this._watchId = null;
     this._pulseTimer = null;
     this._pulseStep = 0;
+    this._onKeyDown = (e) => {
+      if (e.key === 'Escape' && this.isFullscreen) {
+        this.toggleFullscreen(false);
+      }
+    };
 
     this._buildDom(opts.compact);
     this._bindEvents();
@@ -149,21 +170,24 @@ export class HKMapWidget {
     }
     this.shell.appendChild(layerBar);
 
-    // Zoom, Reset & Real-Time GPS Locate controls
+    // Zoom, Reset, Fullscreen & Real-Time GPS Locate controls
     const ctrl = document.createElement('div');
     ctrl.className = 'map-controls';
     ctrl.innerHTML = `
-      <button type="button" class="map-btn" data-act="in" title="放大">+</button>
+      ${this.allowFullscreen ? `<button type="button" class="map-btn map-btn-fs" data-act="fs" title="全螢幕地圖（Esc 退出）" aria-label="全螢幕地圖">⛶</button>` : ''}
+      <button type="button" class="map-btn" data-act="in" title="放大（最高 z21）">+</button>
       <button type="button" class="map-btn" data-act="out" title="縮小">−</button>
       <button type="button" class="map-btn" data-act="hk" title="回到全香港視野">🇭🇰</button>
       <button type="button" class="map-btn map-btn-gps" data-act="gps" title="定位現時位置（再按開／關實時 GPS 追蹤）" aria-label="定位現時位置">🎯</button>
     `;
+    this.fsBtn = ctrl.querySelector('[data-act="fs"]');
     this.gpsBtn = ctrl.querySelector('[data-act="gps"]');
     ctrl.addEventListener('click', (e) => {
       const act = e.target.closest('button')?.dataset.act;
       if (!act) return;
       e.stopPropagation();
-      if (act === 'in') this.setZoom(this.zoom + 1);
+      if (act === 'fs') this.toggleFullscreen();
+      else if (act === 'in') this.setZoom(this.zoom + 1);
       else if (act === 'out') this.setZoom(this.zoom - 1);
       else if (act === 'hk') {
         if (this._gpsMode === 'follow') {
@@ -178,6 +202,9 @@ export class HKMapWidget {
       }
     });
     this.shell.appendChild(ctrl);
+    if (this.allowFullscreen) {
+      window.addEventListener('keydown', this._onKeyDown);
+    }
 
     this.gpsStatusEl = document.createElement('div');
     this.gpsStatusEl.className = 'map-gps-pill';
@@ -223,15 +250,36 @@ export class HKMapWidget {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
+  toggleFullscreen(force) {
+    if (!this.allowFullscreen) return;
+    const next = typeof force === 'boolean' ? force : !this.isFullscreen;
+    if (next === this.isFullscreen) return;
+    this.isFullscreen = next;
+    this.shell.classList.toggle('is-fullscreen', next);
+    document.body.classList.toggle('has-map-fullscreen', next);
+    if (this.fsBtn) {
+      this.fsBtn.textContent = next ? '✕' : '⛶';
+      this.fsBtn.classList.toggle('is-active', next);
+      this.fsBtn.title = next ? '退出全螢幕（Esc）' : '全螢幕地圖（Esc 退出）';
+      this.fsBtn.setAttribute('aria-label', next ? '退出全螢幕' : '全螢幕地圖');
+    }
+    if (this.onFullscreenChange) this.onFullscreenChange(next);
+    requestAnimationFrame(() => {
+      this._resize();
+      this.render();
+      this._scheduleIdle();
+    });
+  }
+
   setZoom(z) {
-    this.zoom = Math.max(9, Math.min(18, Math.round(z)));
+    this.zoom = Math.max(9, Math.min(MAX_ZOOM, Math.round(z)));
     this.render();
     this._scheduleIdle();
   }
 
   setCenter(lat, lng, zoom) {
     this.center = { lat, lng };
-    if (typeof zoom === 'number') this.zoom = Math.max(9, Math.min(18, zoom));
+    if (typeof zoom === 'number') this.zoom = Math.max(9, Math.min(MAX_ZOOM, Math.round(zoom)));
     this.render();
     this._scheduleIdle();
   }
@@ -268,18 +316,22 @@ export class HKMapWidget {
     };
   }
 
-  fitBounds(bb, maxZoom = 15) {
+  fitBounds(bb, maxZoom = 20) {
     if (!Array.isArray(bb) || bb.length < 4) return;
     const [minLat, minLng, maxLat, maxLng] = bb;
     const lat = (minLat + maxLat) / 2;
     const lng = (minLng + maxLng) / 2;
-    const span = Math.max(maxLat - minLat, maxLng - minLng, 0.004);
+    const span = Math.max(maxLat - minLat, maxLng - minLng, 0.00025);
     let z = 11;
-    if (span < 0.008) z = 16;
-    else if (span < 0.018) z = 15;
-    else if (span < 0.04) z = 14;
-    else if (span < 0.08) z = 13;
-    else if (span < 0.18) z = 12;
+    if (span < 0.0005) z = 20;
+    else if (span < 0.0012) z = 19;
+    else if (span < 0.0025) z = 18;
+    else if (span < 0.005) z = 17;
+    else if (span < 0.01) z = 16;
+    else if (span < 0.02) z = 15;
+    else if (span < 0.045) z = 14;
+    else if (span < 0.09) z = 13;
+    else if (span < 0.19) z = 12;
     this.setCenter(lat, lng, Math.min(maxZoom, z));
   }
 
@@ -551,24 +603,46 @@ export class HKMapWidget {
       }
     }
 
-    // 2. Check vector POI dots, polylines, and habitat polygons (v3.14.0)
-    if (this.onFeatureClick) {
-      if (this.poiDots.length) {
-        let bestDot = null;
-        let bestD = 18;
-        for (const dot of this.poiDots) {
-          if (this.zoom < (dot.minZoom || 9)) continue;
-          const p = this._latLngToScreen(dot.lat, dot.lng);
-          if (p.x < -20 || p.x > this.w + 20 || p.y < -20 || p.y > this.h + 20) continue;
-          const d = Math.hypot(sx - p.x, sy - p.y);
-          if (d < bestD) {
-            bestD = d;
-            bestDot = dot;
+    // 2. Check rendered Clusters & vector POI dots, polylines, and habitat polygons (v3.14.1)
+    if (this.onFeatureClick || this.onClusterClick || this.onMultiPoiClick) {
+      // 2a. Cluster bubbles first
+      if (this._renderedClusters.length) {
+        let bestCl = null;
+        let bestClD = 999;
+        for (const cl of this._renderedClusters) {
+          const d = Math.hypot(sx - cl.x, sy - cl.y);
+          if (d <= cl.r + 7 && d < bestClD) {
+            bestClD = d;
+            bestCl = cl;
           }
         }
-        if (bestDot) {
-          this.onFeatureClick('poi', bestDot);
+        if (bestCl) {
+          if (this.onClusterClick) {
+            this.onClusterClick(bestCl);
+          } else {
+            this.setCenter(bestCl.lat, bestCl.lng, Math.min(MAX_ZOOM, this.zoom + 2));
+          }
           return;
+        }
+      }
+
+      // 2b. Individual rendered POI dots — collect ALL nearby dots within 20px so overlapping trees are always selectable!
+      if (this._renderedDots.length) {
+        const nearby = [];
+        for (const rd of this._renderedDots) {
+          const d = Math.hypot(sx - rd.x, sy - rd.y);
+          if (d <= 20) nearby.push({ dot: rd.dot, d });
+        }
+        if (nearby.length) {
+          nearby.sort((a, b) => a.d - b.d);
+          if (nearby.length >= 2 && this.onMultiPoiClick) {
+            this.onMultiPoiClick(nearby.map((x) => x.dot));
+            return;
+          }
+          if (this.onFeatureClick) {
+            this.onFeatureClick('poi', nearby[0].dot);
+            return;
+          }
         }
       }
 
@@ -680,41 +754,113 @@ export class HKMapWidget {
     }
   }
 
+  _getOrLoadTile(layerKey, layerCfg, z, wx, ty) {
+    const key = `${layerKey}/${z}/${wx}/${ty}`;
+    let img = this.tileCache.get(key);
+    if (!img) {
+      img = new Image();
+      img.crossOrigin = 'anonymous';
+      img._loaded = false;
+      img._failed = false;
+      img.onload = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          img._loaded = true;
+        } else {
+          img._failed = true;
+        }
+        this.render();
+      };
+      img.onerror = () => {
+        img._failed = true;
+        this.render();
+      };
+      img.src = layerCfg.url(z, wx, ty);
+      this.tileCache.set(key, img);
+    }
+    return img;
+  }
+
+  _drawParentFallback(ctx, layerKey, layerCfg, tileZ, wx, ty, dx, dy, tileSpan, triggerLoad) {
+    for (let pz = tileZ - 1; pz >= Math.max(10, tileZ - 4); pz--) {
+      const shift = tileZ - pz;
+      const factor = 1 << shift;
+      const px = Math.floor(wx / factor);
+      const py = Math.floor(ty / factor);
+      const pKey = `${layerKey}/${pz}/${px}/${py}`;
+      let pImg = this.tileCache.get(pKey);
+      if (!pImg && triggerLoad && pz === tileZ - 1) {
+        pImg = this._getOrLoadTile(layerKey, layerCfg, pz, px, py);
+      }
+      if (pImg && pImg._loaded && !pImg._failed && pImg.naturalWidth > 0) {
+        const subX = wx - px * factor;
+        const subY = ty - py * factor;
+        const sw = pImg.naturalWidth / factor;
+        const sh = pImg.naturalHeight / factor;
+        ctx.drawImage(pImg, subX * sw, subY * sh, sw, sh, dx, dy, tileSpan, tileSpan);
+        return true;
+      }
+    }
+    return false;
+  }
+
   _drawTiles(ctx) {
     const layerCfg = TILE_LAYERS[this.layer];
     if (!layerCfg || !layerCfg.url) return;
-    const cw = latLngToWorld(this.center.lat, this.center.lng, this.zoom);
-    const minX = Math.floor((cw.x - this.w / 2) / 256);
-    const maxX = Math.floor((cw.x + this.w / 2) / 256);
-    const minY = Math.floor((cw.y - this.h / 2) / 256);
-    const maxY = Math.floor((cw.y + this.h / 2) / 256);
-    const maxTile = Math.pow(2, this.zoom);
+    const nativeMax = layerCfg.maxNativeZoom || 19;
+    const tileZ = Math.min(this.zoom, nativeMax);
+    const overScale = Math.pow(2, this.zoom - tileZ);
+    const tileSpan = 256 * overScale;
 
+    const cwFull = latLngToWorld(this.center.lat, this.center.lng, this.zoom);
+    const minX = Math.floor((cwFull.x - this.w / 2) / tileSpan);
+    const maxX = Math.floor((cwFull.x + this.w / 2) / tileSpan);
+    const minY = Math.floor((cwFull.y - this.h / 2) / tileSpan);
+    const maxY = Math.floor((cwFull.y + this.h / 2) / tileSpan);
+    const maxTile = Math.pow(2, tileZ);
+
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
     for (let tx = minX; tx <= maxX; tx++) {
       for (let ty = minY; ty <= maxY; ty++) {
         if (ty < 0 || ty >= maxTile) continue;
         const wx = ((tx % maxTile) + maxTile) % maxTile;
-        const key = `${this.layer}/${this.zoom}/${wx}/${ty}`;
-        const dx = Math.round(this.w / 2 + (tx * 256 - cw.x));
-        const dy = Math.round(this.h / 2 + (ty * 256 - cw.y));
+        const dx = Math.floor(this.w / 2 + (tx * tileSpan - cwFull.x));
+        const dy = Math.floor(this.h / 2 + (ty * tileSpan - cwFull.y));
+        const dw = Math.ceil(tileSpan) + 1;
 
-        let img = this.tileCache.get(key);
-        if (!img) {
-          img = new Image();
-          img.crossOrigin = 'anonymous';
-          img._loaded = false;
-          img.onload = () => {
-            img._loaded = true;
-            this.render();
-          };
-          img.src = layerCfg.url(this.zoom, wx, ty);
-          this.tileCache.set(key, img);
-        }
-        if (img._loaded) {
-          ctx.drawImage(img, dx, dy, 256, 256);
+        const img = this._getOrLoadTile(this.layer, layerCfg, tileZ, wx, ty);
+        if (img._loaded && !img._failed && img.naturalWidth > 0) {
+          ctx.drawImage(img, dx, dy, dw, dw);
+        } else {
+          const drewParent = this._drawParentFallback(ctx, this.layer, layerCfg, tileZ, wx, ty, dx, dy, dw, img._failed);
+          // Resilient fallback to OSM when HK LandsD / OpenTopoMap returns HTTP 204/error (e.g. maintenance window)
+          if (!drewParent && img._failed && this.layer !== 'osm' && TILE_LAYERS.osm?.url) {
+            const fbCfg = TILE_LAYERS.osm;
+            const fbZ = Math.min(this.zoom, fbCfg.maxNativeZoom || 19);
+            const fbShift = this.zoom - fbZ;
+            const fbSpan = 256 * Math.pow(2, fbShift);
+            const fbMax = Math.pow(2, fbZ);
+            // Map current tile center into OSM tile space & draw exact cropped tile
+            const tileMidX = (tx + 0.5) * tileSpan;
+            const tileMidY = (ty + 0.5) * tileSpan;
+            const fbTx = ((Math.floor(tileMidX / fbSpan) % fbMax) + fbMax) % fbMax;
+            const fbTy = Math.floor(tileMidY / fbSpan);
+            if (fbTy >= 0 && fbTy < fbMax) {
+              const fbImg = this._getOrLoadTile('osm', fbCfg, fbZ, fbTx, fbTy);
+              const fbDx = Math.floor(this.w / 2 + (Math.floor(tileMidX / fbSpan) * fbSpan - cwFull.x));
+              const fbDy = Math.floor(this.h / 2 + (fbTy * fbSpan - cwFull.y));
+              const fbDw = Math.ceil(fbSpan) + 1;
+              if (fbImg._loaded && !fbImg._failed && fbImg.naturalWidth > 0) {
+                ctx.drawImage(fbImg, fbDx, fbDy, fbDw, fbDw);
+              } else {
+                this._drawParentFallback(ctx, 'osm', fbCfg, fbZ, fbTx, fbTy, fbDx, fbDy, fbDw, fbImg._failed);
+              }
+            }
+          }
         }
       }
     }
+    ctx.restore();
   }
 
   _drawPin(ctx, x, y, color, label = '') {
@@ -872,49 +1018,202 @@ export class HKMapWidget {
       ctx.restore();
     }
 
-    // 3. POI Dots (Tree Walks, OVT, Distance Posts, Facilities, Live Trees)
+    // 3. POI Dots (Tree Walks, OVT, Distance Posts, Facilities, Live Trees) with smart Clustering!
+    this._renderedClusters = [];
+    this._renderedDots = [];
     if (this.poiDots.length) {
       ctx.save();
-      const labelGrid = new Set();
+      const drawnLabelBoxes = [];
+      const shouldCluster = this.enableClustering && this.zoom <= this.clusterMaxZoom;
+      const cellPx = Math.max(28, this.clusterRadiusPx || 36);
+      const singles = [];
+      const highlighted = [];
+      const buckets = new Map();
+
       for (const dot of this.poiDots) {
         if (this.zoom < (dot.minZoom || 9)) continue;
         if (dot.lat < vMinLa || dot.lat > vMaxLa || dot.lng < vMinLn || dot.lng > vMaxLn) continue;
         const p = this._latLngToScreen(dot.lat, dot.lng);
-        const r = (dot.r || 5) + (dot.highlight ? 3.5 : 0);
+        if (p.x < -30 || p.x > this.w + 30 || p.y < -30 || p.y > this.h + 30) continue;
+
+        if (dot.highlight) {
+          highlighted.push({ dot, x: p.x, y: p.y });
+          continue;
+        }
+        if (shouldCluster && dot.clusterable !== false) {
+          const bk = `${Math.floor(p.x / cellPx)},${Math.floor(p.y / cellPx)}`;
+          let b = buckets.get(bk);
+          if (!b) {
+            b = {
+              items: [],
+              sumX: 0,
+              sumY: 0,
+              sumLat: 0,
+              sumLng: 0,
+              minLat: 99,
+              maxLat: -99,
+              minLng: 999,
+              maxLng: -999,
+              colorCounts: new Map(),
+            };
+            buckets.set(bk, b);
+          }
+          b.items.push(dot);
+          b.sumX += p.x;
+          b.sumY += p.y;
+          b.sumLat += dot.lat;
+          b.sumLng += dot.lng;
+          if (dot.lat < b.minLat) b.minLat = dot.lat;
+          if (dot.lat > b.maxLat) b.maxLat = dot.lat;
+          if (dot.lng < b.minLng) b.minLng = dot.lng;
+          if (dot.lng > b.maxLng) b.maxLng = dot.lng;
+          const col = dot.color || '#15803D';
+          b.colorCounts.set(col, (b.colorCounts.get(col) || 0) + 1);
+        } else {
+          singles.push({ dot, x: p.x, y: p.y });
+        }
+      }
+
+      // Separate 1-item buckets into singles, keep 2+ buckets as clusters
+      const rawClusters = [];
+      for (const b of buckets.values()) {
+        if (b.items.length === 1) {
+          singles.push({ dot: b.items[0], x: b.sumX, y: b.sumY });
+        } else {
+          rawClusters.push(b);
+        }
+      }
+
+      // 2nd-pass merge: merge any adjacent-cell cluster bubbles whose circles would overlap!
+      const mergedBuckets = [];
+      for (const b of rawClusters) {
+        const bx = b.sumX / b.items.length;
+        const by = b.sumY / b.items.length;
+        const br = Math.min(22, Math.max(12, Math.round(10.5 + Math.log10(b.items.length) * 4.8)));
+        let mergedInto = null;
+        for (const mb of mergedBuckets) {
+          const mx = mb.sumX / mb.items.length;
+          const my = mb.sumY / mb.items.length;
+          const mr = Math.min(22, Math.max(12, Math.round(10.5 + Math.log10(mb.items.length) * 4.8)));
+          if (Math.hypot(bx - mx, by - my) < br + mr + 6) {
+            mergedInto = mb;
+            break;
+          }
+        }
+        if (mergedInto) {
+          for (const it of b.items) mergedInto.items.push(it);
+          mergedInto.sumX += b.sumX;
+          mergedInto.sumY += b.sumY;
+          mergedInto.sumLat += b.sumLat;
+          mergedInto.sumLng += b.sumLng;
+          if (b.minLat < mergedInto.minLat) mergedInto.minLat = b.minLat;
+          if (b.maxLat > mergedInto.maxLat) mergedInto.maxLat = b.maxLat;
+          if (b.minLng < mergedInto.minLng) mergedInto.minLng = b.minLng;
+          if (b.maxLng > mergedInto.maxLng) mergedInto.maxLng = b.maxLng;
+          for (const [col, cnt] of b.colorCounts.entries()) {
+            mergedInto.colorCounts.set(col, (mergedInto.colorCounts.get(col) || 0) + cnt);
+          }
+        } else {
+          mergedBuckets.push(b);
+        }
+      }
+
+      const clusters = mergedBuckets.map((b) => {
+        const n = b.items.length;
+        let domColor = '#15803D';
+        let bestC = 0;
+        for (const [col, cnt] of b.colorCounts.entries()) {
+          if (cnt > bestC) { bestC = cnt; domColor = col; }
+        }
+        const cr = Math.min(22, Math.max(12, Math.round(10.5 + Math.log10(n) * 4.8)));
+        return {
+          x: b.sumX / n,
+          y: b.sumY / n,
+          r: cr,
+          lat: b.sumLat / n,
+          lng: b.sumLng / n,
+          count: n,
+          items: b.items,
+          color: domColor,
+          bb: [b.minLat, b.minLng, b.maxLat, b.maxLng],
+        };
+      });
+
+      const drawSingleDot = (entry) => {
+        const { dot, x, y } = entry;
+        this._renderedDots.push(entry);
+        const r = (dot.r || 5) + (dot.highlight ? 3.5 : (this.zoom >= 19 ? 1.5 : 0));
         ctx.fillStyle = dot.color || '#15803D';
         ctx.strokeStyle = dot.highlight ? '#F59E0B' : '#FFFFFF';
         ctx.lineWidth = dot.highlight ? 2.6 : 1.6;
         ctx.beginPath();
         if (dot.shape === 'diamond') {
-          ctx.moveTo(p.x, p.y - r - 1);
-          ctx.lineTo(p.x + r + 1, p.y);
-          ctx.lineTo(p.x, p.y + r + 1);
-          ctx.lineTo(p.x - r - 1, p.y);
+          ctx.moveTo(x, y - r - 1);
+          ctx.lineTo(x + r + 1, y);
+          ctx.lineTo(x, y + r + 1);
+          ctx.lineTo(x - r - 1, y);
           ctx.closePath();
         } else if (dot.shape === 'square') {
-          ctx.rect(p.x - r, p.y - r, r * 2, r * 2);
+          ctx.rect(x - r, y - r, r * 2, r * 2);
         } else {
-          ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
         }
         ctx.fill();
         ctx.stroke();
 
-        // Compact non-overlapping labels when highlighted or zoomed closely
-        const showLbl = dot.label && (dot.highlight || (this.zoom >= 15 && dot.label.length <= 16));
+        // Exact 2D bounding-box collision check: ZERO overlapping text labels at any zoom!
+        const lblMinZ = dot.labelMinZoom ?? 15;
+        const showLbl = dot.label && (dot.highlight || (this.zoom >= lblMinZ && dot.label.length <= 16));
         if (showLbl) {
-          const gk = `${Math.floor(p.x / 85)},${Math.floor(p.y / 22)}`;
-          if (dot.highlight || !labelGrid.has(gk)) {
-            labelGrid.add(gk);
-            ctx.font = dot.highlight ? '700 11px sans-serif' : '600 10px sans-serif';
-            const tw = ctx.measureText(dot.label).width;
-            ctx.fillStyle = dot.highlight ? 'rgba(20, 34, 28, 0.9)' : 'rgba(255, 253, 249, 0.88)';
-            ctx.fillRect(p.x - tw / 2 - 4, p.y - r - 18, tw + 8, 15);
+          ctx.font = dot.highlight ? '700 11px sans-serif' : '600 10px sans-serif';
+          const tw = ctx.measureText(dot.label).width;
+          const bx1 = x - tw / 2 - 4;
+          const by1 = y - r - 18;
+          const bx2 = x + tw / 2 + 4;
+          const by2 = by1 + 15;
+          const pad = 5;
+          const collides = !dot.highlight && drawnLabelBoxes.some(
+            (b) => !(bx2 + pad < b.x1 || bx1 - pad > b.x2 || by2 + pad < b.y1 || by1 - pad > b.y2)
+          );
+          if (!collides) {
+            drawnLabelBoxes.push({ x1: bx1, y1: by1, x2: bx2, y2: by2 });
+            ctx.fillStyle = dot.highlight ? 'rgba(20, 34, 28, 0.92)' : 'rgba(255, 253, 249, 0.92)';
+            ctx.fillRect(bx1, by1, bx2 - bx1, 15);
             ctx.fillStyle = dot.highlight ? '#FFFDF9' : '#1A2420';
             ctx.textAlign = 'center';
-            ctx.fillText(dot.label, p.x, p.y - r - 7);
+            ctx.fillText(dot.label, x, y - r - 7);
           }
         }
+      };
+
+      // Draw singles first, then clusters, then highlighted dot always on top
+      for (const s of singles) drawSingleDot(s);
+
+      for (const cl of clusters) {
+        this._renderedClusters.push(cl);
+        // Translucent outer halo
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, cl.r + 4, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.fill();
+        // Solid cluster bubble
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, cl.r, 0, Math.PI * 2);
+        ctx.fillStyle = cl.color;
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        // Centered count label
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = `800 ${cl.count >= 100 ? 10 : 11}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(cl.count > 999 ? '999+' : String(cl.count), cl.x, cl.y + 0.5);
+        ctx.textBaseline = 'alphabetic';
       }
+
+      for (const h of highlighted) drawSingleDot(h);
       ctx.restore();
     }
   }
@@ -938,10 +1237,19 @@ export class HKMapWidget {
       const p = this._latLngToScreen(this.picked.lat, this.picked.lng);
       this._drawPin(ctx, p.x, p.y, '#B86B1F', '選定位置');
     }
+    if (this.attribEl) {
+      const cfg = TILE_LAYERS[this.layer];
+      this.attribEl.textContent = `${cfg?.attrib || ''} · z${this.zoom}`;
+    }
   }
 
   destroy() {
     clearTimeout(this._idleTimer);
+    if (this.isFullscreen) {
+      this.isFullscreen = false;
+      document.body.classList.remove('has-map-fullscreen');
+    }
+    window.removeEventListener('keydown', this._onKeyDown);
     this.stopGpsTracking(true);
     if (this._ro) this._ro.disconnect();
   }
