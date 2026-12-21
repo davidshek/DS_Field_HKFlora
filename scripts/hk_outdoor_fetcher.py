@@ -24,18 +24,31 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
 
+from latin_etymology_parser import PurePdfReader, decode_bytes_with_cmap, unescape_pdf_lit
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 REF_DIR = ROOT_DIR / "Reference"
 OUTDOOR_CACHE = ".hk_outdoor_cache.json"
+OUTDOOR_V2_CACHE = ".hk_outdoor_v2_cache.json"
 HABITAT_CACHE = ".hk_habitat_cache.json"
 CACHE_VERSION = 1
+V2_CACHE_VERSION = 1
 HABITAT_CACHE_VERSION = 2
+
+# Phase 19 (v3.15.0) 4 high-value offline CSDI datasets
+OFFLINE_V2_DATASETS: list[dict[str, Any]] = [
+    {"key": "dsd_eco_rivers", "pkg": "hk-dsd-dsd_psi_1-ecodms-river-channels", "rid": "a4ddf7ae-e497-434d-ab19-1487689f97e6", "kind": "point"},
+    {"key": "dsd_trees", "pkg": "hk-dsd-dsd_psi_1-tree-dsd", "rid": "5543824b-2363-4bb7-8c87-d72363a55d39", "kind": "point"},
+    {"key": "cedd_trees", "pkg": "hk-cedd-csu-cedd-tree", "rid": "8c882fe1-1d83-4cc7-a2ae-f4282e1515cb", "kind": "point"},
+    {"key": "marine_parks", "pkg": "hk-afcd-afcdlist-marineparksreserve", "rid": "3915478d-d675-483e-9095-e91406c5c78a", "kind": "point"},
+]
 
 # 16 key ecological sub-layers of AFCD Territory-wide Terrestrial Habitat Map (MapServer 0-20)
 # Smart SHAPE_Area thresholds (m2) keep 100% of rare habitats (Mangrove, Seagrass, Natural streams, Reservoirs)
@@ -567,6 +580,59 @@ def _normalize_record(key: str, idx: int, props: dict[str, Any], geom: dict[str,
             "sub": " · ".join(x for x in [_p(props, "District_cn"), _p(props, "Address_cn")] if x),
             "ext": _p(props, "Opening_hours_cn")[:100],
         }
+    if key == "dsd_eco_rivers":
+        rid = _p(props, "RECORD_ID") or str(idx + 1)
+        return {
+            "id": f"dsdriv_{rid}",
+            "lat": lat, "lng": lng,
+            "t": _p(props, "CHANNEL_NAME_TC", "CHANNEL_NAME_EN"),
+            "en": _p(props, "CHANNEL_NAME_EN"),
+            "dist": _p(props, "DISTRICT_TC", "DISTRICT_EN"),
+            "sub": " · ".join(x for x in [_p(props, "DISTRICT_TC"), _p(props, "LOCATION_TC", "LOCATION_EN")] if x),
+            "intro": _p(props, "INTRO_TC", "INTRO_EN"),
+            "introEn": _p(props, "INTRO_EN"),
+            "url": _p(props, "PDF_FILE"),
+        }
+    if key == "dsd_trees":
+        # Note: official DSD CSDI attribute spells Species as `Tree_Speices`
+        sci = _p(props, "Tree_Speices", "Tree_Species", "Scientific_Name")
+        loc = _p(props, "Location_TC", "Location_EN")
+        tid = _p(props, "Department_Tree_ID", "TMCP_Tree_ID") or str(idx + 1)
+        h_val = _p(props, "Height_M")
+        dbh_val = _p(props, "DBH_MM")
+        spr_val = _p(props, "Crown_Spread_M")
+        ext_parts = [f"樹號：{tid}"]
+        if h_val and h_val != "0": ext_parts.append(f"樹高 {h_val}m")
+        if dbh_val and dbh_val != "0": ext_parts.append(f"胸徑 {dbh_val}mm")
+        if spr_val and spr_val != "0": ext_parts.append(f"樹冠 {spr_val}m")
+        return {
+            "id": f"dsdt_{idx}",
+            "lat": lat, "lng": lng,
+            "t": sci,
+            "en": sci,
+            "loc": loc,
+            "sub": f"渠務署 · {loc}" if loc else "渠務署設施樹木",
+            "ext": " · ".join(ext_parts),
+        }
+    if key == "cedd_trees":
+        sci = _p(props, "Tree_Species", "Scientific_Name")
+        tid = _p(props, "Tree_ID") or f"T{idx + 1}"
+        return {
+            "id": f"ceddt_{idx}",
+            "lat": lat, "lng": lng,
+            "t": sci,
+            "en": sci,
+            "sub": "土木工程拓展署設施樹木",
+            "ext": f"樹號：{tid}",
+        }
+    if key == "marine_parks":
+        return {
+            "id": f"mp_{_p(props, 'OBJECTID') or idx}",
+            "lat": lat, "lng": lng,
+            "t": _p(props, "NAME_TC", "NAME_EN"),
+            "en": _p(props, "NAME_EN"),
+            "sub": "香港海岸公園及海岸保護區（漁護署）",
+        }
     return None
 
 
@@ -733,7 +799,7 @@ def _fetch_outdoor_bundle(ref_dir: Path) -> dict[str, Any]:
     out = {
         "cacheVersion": CACHE_VERSION,
         "fetchedAt": time.strftime("%Y-%m-%d"),
-        "source": "Hong Kong Government Open Data (data.gov.hk / CSDI: AFCD · LCSD · DEVB · HyD)",
+        "source": "Hong Kong Government Open Data (data.gov.hk / CSDI: AFCD · LCSD · DEVB · HyD · DSD · CEDD)",
         "csdiIds": csdi_ids,
         "liveTreeApis": LIVE_TREE_META,
         "hydSpecDomain": hyd_domain,
@@ -746,6 +812,167 @@ def _fetch_outdoor_bundle(ref_dir: Path) -> dict[str, Any]:
             "hydSpeciesCodes": len(hyd_domain),
             "fetchSeconds": round(time.time() - t0, 1),
         },
+    }
+    cache_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return out
+
+
+_PDF_TOKEN_RE = re.compile(
+    rb"/([A-Za-z0-9_+-]+)\s+[\d.+-]+\s+Tf"
+    rb"|(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)\s*Tj"
+    rb"|\[(.*?)\]\s*TJ"
+    rb"|\b(T\*|TD|Td|Tm)\b",
+    re.S,
+)
+_LATIN_BINOMIAL_RE = re.compile(
+    r"^([A-Z][a-z]{2,}\s+[a-z][a-z\-]{1,}(?:\s+(?:var\.|subsp\.|ssp\.|f\.)\s+[a-z][a-z\-]{1,})?)\b"
+)
+_SURVEY_YR_RE = re.compile(r"\b(20\d{2}(?:\s*[-–]\s*20\d{2})?)\b")
+
+
+def _extract_dsd_pdf_floral_rows(pdf_bytes: bytes) -> list[dict[str, str]]:
+    """
+    Pure-Python extraction of ALL Latin plant scientific names & survey years from
+    the `List of Floral Species` pages of an official DSD Eco-River Species List PDF.
+    Strictly skips all Faunal (Birds/Fish/Amphibians/Reptiles/Butterflies/Odonates) pages.
+    """
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tf:
+        tf.write(pdf_bytes)
+        tp = Path(tf.name)
+    try:
+        rows: dict[str, str] = {}
+        in_flora = False
+        with PurePdfReader(tp) as rdr:
+            for pid in rdr.get_ordered_pages():
+                pb = rdr.get_obj(pid)
+                fmaps, _, _ = rdr.resolve_resources(pb)
+                st = rdr.get_page_contents(pid)
+                cur_f = ""
+                parts: list[str] = []
+                for m in _PDF_TOKEN_RE.finditer(st):
+                    if m.group(1):
+                        cur_f = m.group(1).decode("latin1", "ignore")
+                    elif m.group(2):
+                        tok = m.group(2)
+                        raw = (
+                            bytes.fromhex(re.sub(rb"\s+", b"", tok[1:-1]).decode("ascii"))
+                            if tok.startswith(b"<")
+                            else unescape_pdf_lit(tok[1:-1])
+                        )
+                        parts.append(decode_bytes_with_cmap(raw, fmaps.get(cur_f)))
+                    elif m.group(3):
+                        for sub in re.finditer(rb"(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>)|([-+]?\d+(?:\.\d+)?)", m.group(3)):
+                            if sub.group(1):
+                                tok = sub.group(1)
+                                raw = (
+                                    bytes.fromhex(re.sub(rb"\s+", b"", tok[1:-1]).decode("ascii"))
+                                    if tok.startswith(b"<")
+                                    else unescape_pdf_lit(tok[1:-1])
+                                )
+                                parts.append(decode_bytes_with_cmap(raw, fmaps.get(cur_f)))
+                            elif sub.group(2) and float(sub.group(2)) < -180:
+                                parts.append(" ")
+                    elif m.group(4):
+                        parts.append("\n")
+
+                page_txt = "".join(parts)
+                if re.search(r"List\s+of\s+Flora(?:l)?\s+Species", page_txt, re.I):
+                    in_flora = True
+                elif re.search(r"List\s+of\s+Fauna(?:l)?\s+Species", page_txt, re.I):
+                    in_flora = False
+                    continue
+                if not in_flora:
+                    continue
+
+                lines = [ln.strip() for ln in page_txt.splitlines() if ln.strip()]
+                cur_sci = ""
+                for ln in lines:
+                    if ln.startswith(("Scientific Name", "Chinese Name", "Survey Year", "Updated by", "Page ", "List of ")):
+                        continue
+                    m_sci = _LATIN_BINOMIAL_RE.match(ln)
+                    if m_sci:
+                        cand = re.sub(r"\s+", " ", m_sci.group(1)).strip()
+                        # Skip generic headings like "Survey Year" or "Deep Water"
+                        if cand.split()[0] not in ("Survey", "Scientific", "Chinese", "Common", "Updated", "Page", "List", "During", "Deep", "Hong", "River", "Stream"):
+                            cur_sci = cand
+                            rows.setdefault(cur_sci, "")
+                            my = _SURVEY_YR_RE.search(ln)
+                            if my:
+                                rows[cur_sci] = my.group(1).replace(" ", "")
+                            continue
+                    if cur_sci:
+                        my = _SURVEY_YR_RE.search(ln)
+                        if my:
+                            yr = my.group(1).replace(" ", "")
+                            # Prefer latest survey year if species recorded across multiple surveys
+                            if not rows.get(cur_sci) or yr > rows[cur_sci]:
+                                rows[cur_sci] = yr
+        return [{"sci": k, "yr": v} for k, v in sorted(rows.items())]
+    finally:
+        tp.unlink(missing_ok=True)
+
+
+def _fetch_outdoor_v2_bundle(ref_dir: Path) -> dict[str, Any]:
+    """Fetch & cache Phase 19 (v3.15.0) 4 datasets + 26 DSD Eco-River PDF flora lists."""
+    cache_path = ref_dir / OUTDOOR_V2_CACHE
+    if cache_path.exists():
+        try:
+            c = json.loads(cache_path.read_text(encoding="utf-8"))
+            if c.get("cacheVersion") == V2_CACHE_VERSION and c.get("points") and c.get("riverPdfFlora"):
+                return c
+        except Exception:
+            pass
+
+    t0 = time.time()
+    points: dict[str, list[dict[str, Any]]] = {}
+    csdi_ids: dict[str, str] = {}
+
+    for spec in OFFLINE_V2_DATASETS:
+        key = spec["key"]
+        kind = spec["kind"]
+        _, ds_id = _resolve_resource(spec["pkg"], spec["rid"])
+        if ds_id:
+            csdi_ids[key] = ds_id
+        print(f"  [Outdoor v2] Fetching {key:16s} ({ds_id})...")
+        feats = _fetch_all_csdi_geojson(ds_id, page_size=1000)
+        items: list[dict[str, Any]] = []
+        for idx, ft in enumerate(feats):
+            norm = _normalize_record(key, idx, ft.get("properties") or {}, ft.get("geometry"), kind)
+            if norm:
+                items.append(norm)
+        points[key] = items
+        print(f"               -> {len(items)} items")
+
+    # Download & parse all 26 official DSD Eco-River Species List PDFs
+    river_pdf_flora: dict[str, list[dict[str, str]]] = {}
+    rivers = points.get("dsd_eco_rivers", [])
+    print(f"  [Outdoor v2] Parsing official Flora PDFs for {len(rivers)} DSD Eco-Rivers...")
+    for rv in rivers:
+        pdf_url = rv.get("url") or ""
+        if not pdf_url:
+            continue
+        try:
+            time.sleep(0.25)
+            req = urllib.request.Request(
+                pdf_url,
+                headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) HKFieldFlora/3.15"},
+            )
+            with urllib.request.urlopen(req, timeout=25) as r:
+                pdf_bytes = r.read()
+            fl_rows = _extract_dsd_pdf_floral_rows(pdf_bytes)
+            river_pdf_flora[rv["id"]] = fl_rows
+            print(f"               {rv['t']:14s}: {len(fl_rows):3d} floral names extracted")
+        except Exception as e:
+            print(f"               {rv['t']:14s}: WARN failed PDF parse ({e})")
+            river_pdf_flora[rv["id"]] = []
+
+    out = {
+        "cacheVersion": V2_CACHE_VERSION,
+        "fetchedAt": time.strftime("%Y-%m-%d"),
+        "csdiIds": csdi_ids,
+        "points": points,
+        "riverPdfFlora": river_pdf_flora,
+        "fetchSeconds": round(time.time() - t0, 1),
     }
     cache_path.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     return out
@@ -773,16 +1000,21 @@ def compile_hk_outdoor_and_habitat(
       3) `kfbg_tree_links` -> lightweight `{treeWalkBySp, ovtBySp}` for `vault_kfbg.enc`
     """
     raw_out = _fetch_outdoor_bundle(ref_dir)
+    raw_v2 = _fetch_outdoor_v2_bundle(ref_dir)
     raw_hab = _fetch_habitat_map(ref_dir)
 
-    # Build fast HK species lookup (binomial + synonyms + Chinese name)
+    # Build fast HK species lookup (binomial + synonyms + Chinese name) + id -> zhHK map
     sp_by_bi: dict[str, str] = {}
     sp_by_syn: dict[str, str] = {}
     sp_by_zh: dict[str, str] = {}
+    sp_zh_by_id: dict[str, str] = {}
     for s in species_all:
         if not (s.get("isHK") or s.get("hk")):
             continue
         sid = s["id"]
+        zh_primary = (s.get("zhHK") or s.get("zhSZ") or "").strip()
+        if zh_primary:
+            sp_zh_by_id[sid] = zh_primary
         bi = _norm_bi(s.get("sciShort") or s.get("sShort") or s.get("sci") or "")
         if bi and bi not in sp_by_bi:
             sp_by_bi[bi] = sid
@@ -812,9 +1044,13 @@ def compile_hk_outdoor_and_habitat(
                     return sp_by_zh[part]
         return ""
 
-    # Deep copy points so we attach spId cleanly
+    # Deep copy points & merge Phase 19 (v3.15.0) 4 datasets
     outdoor = json.loads(json.dumps(raw_out, ensure_ascii=False))
     outdoor.pop("cacheVersion", None)
+    outdoor["source"] = "Hong Kong Government Open Data (data.gov.hk / CSDI: AFCD · LCSD · DEVB · HyD · DSD · CEDD)"
+    outdoor["csdiIds"].update(raw_v2.get("csdiIds") or {})
+    for k, arr in (raw_v2.get("points") or {}).items():
+        outdoor["points"][k] = json.loads(json.dumps(arr, ensure_ascii=False))
 
     treewalk_by_sp: dict[str, list[dict[str, Any]]] = {}
     tw_matched = 0
@@ -849,12 +1085,91 @@ def compile_hk_outdoor_and_habitat(
                 "lng": item["lng"],
             })
 
+    # Match DSD 26 Eco-Rivers official PDF floral lists <-> HK Flora species!
+    river_pdf_flora = raw_v2.get("riverPdfFlora") or {}
+    eco_river_by_sp: dict[str, list[dict[str, Any]]] = {}
+    eco_river_links_total = 0
+    for rv in outdoor["points"].get("dsd_eco_rivers", []):
+        raw_fl = river_pdf_flora.get(rv["id"]) or []
+        matched_map: dict[str, str] = {}  # spId -> latest yr
+        for row in raw_fl:
+            sid = _match_sp(row.get("sci", ""), "")
+            if not sid:
+                continue
+            yr = row.get("yr", "")
+            if sid not in matched_map or (yr and yr > matched_map[sid]):
+                matched_map[sid] = yr
+        flora_list = [{"id": sid, "yr": yr} for sid, yr in sorted(matched_map.items())]
+        rv["flora"] = flora_list
+        rv["floraCnt"] = len(flora_list)
+        eco_river_links_total += len(flora_list)
+        for sid, yr in matched_map.items():
+            eco_river_by_sp.setdefault(sid, []).append({
+                "id": rv["id"],
+                "name": rv.get("t", ""),
+                "dist": rv.get("dist", ""),
+                "yr": yr,
+                "lat": rv["lat"],
+                "lng": rv["lng"],
+            })
+
+    # Match DSD Trees (3,255) <-> HK Flora species & upgrade display label to Chinese name when matched!
+    dsd_tree_by_sp_raw: dict[str, dict[str, Any]] = {}
+    dsd_matched = 0
+    for item in outdoor["points"].get("dsd_trees", []):
+        sid = _match_sp(item.get("en", ""), "")
+        if sid:
+            item["spId"] = sid
+            zh = sp_zh_by_id.get(sid)
+            if zh:
+                item["t"] = zh.split("、")[0].strip()
+            dsd_matched += 1
+            slot = dsd_tree_by_sp_raw.setdefault(sid, {"cnt": 0, "locs": {}})
+            slot["cnt"] += 1
+            loc = item.get("loc") or "渠務署設施"
+            if loc not in slot["locs"]:
+                slot["locs"][loc] = {"loc": loc, "cnt": 0, "id": item["id"], "lat": item["lat"], "lng": item["lng"]}
+            slot["locs"][loc]["cnt"] += 1
+    dsd_tree_by_sp: dict[str, dict[str, Any]] = {
+        sid: {
+            "cnt": d["cnt"],
+            "locs": sorted(d["locs"].values(), key=lambda x: -x["cnt"])[:6],
+        }
+        for sid, d in dsd_tree_by_sp_raw.items()
+    }
+
+    # Match CEDD Trees (73) <-> HK Flora species
+    cedd_tree_by_sp: dict[str, dict[str, Any]] = {}
+    cedd_matched = 0
+    for item in outdoor["points"].get("cedd_trees", []):
+        sid = _match_sp(item.get("en", ""), "")
+        if sid:
+            item["spId"] = sid
+            zh = sp_zh_by_id.get(sid)
+            if zh:
+                item["t"] = zh.split("、")[0].strip()
+            cedd_matched += 1
+            slot = cedd_tree_by_sp.setdefault(sid, {"cnt": 0, "firstId": item["id"], "lat": item["lat"], "lng": item["lng"]})
+            slot["cnt"] += 1
+
+    outdoor["stats"]["offlineLayers"] = len(OFFLINE_DATASETS) + len(OFFLINE_V2_DATASETS)
+    outdoor["stats"]["pointTotal"] = sum(len(v) for v in outdoor["points"].values())
     outdoor["stats"]["treeWalkPanels"] = len(outdoor["points"].get("treewalks", []))
     outdoor["stats"]["treeWalkMatched"] = tw_matched
     outdoor["stats"]["treeWalkSpecies"] = len(treewalk_by_sp)
     outdoor["stats"]["ovtTotal"] = len(outdoor["points"].get("ovt", []))
     outdoor["stats"]["ovtMatched"] = ovt_matched
     outdoor["stats"]["ovtSpecies"] = len(ovt_by_sp)
+    outdoor["stats"]["dsdEcoRivers"] = len(outdoor["points"].get("dsd_eco_rivers", []))
+    outdoor["stats"]["dsdEcoRiverSpecies"] = len(eco_river_by_sp)
+    outdoor["stats"]["dsdEcoRiverLinks"] = eco_river_links_total
+    outdoor["stats"]["dsdTreesTotal"] = len(outdoor["points"].get("dsd_trees", []))
+    outdoor["stats"]["dsdTreesMatched"] = dsd_matched
+    outdoor["stats"]["dsdTreesSpecies"] = len(dsd_tree_by_sp)
+    outdoor["stats"]["ceddTreesTotal"] = len(outdoor["points"].get("cedd_trees", []))
+    outdoor["stats"]["ceddTreesMatched"] = cedd_matched
+    outdoor["stats"]["ceddTreesSpecies"] = len(cedd_tree_by_sp)
+    outdoor["stats"]["marineParks"] = len(outdoor["points"].get("marine_parks", []))
     outdoor["stats"]["hikingTrails"] = len(outdoor["polylines"].get("hiking_trails", []))
     outdoor["stats"]["distancePosts"] = len(outdoor["points"].get("distance_posts", []))
     outdoor["stats"]["habitatPolygons"] = raw_hab["stats"]["polygons"]
@@ -866,6 +1181,9 @@ def compile_hk_outdoor_and_habitat(
     kfbg_tree_links = {
         "treeWalkBySp": treewalk_by_sp,
         "ovtBySp": ovt_by_sp,
+        "ecoRiverBySp": eco_river_by_sp,
+        "dsdTreeBySp": dsd_tree_by_sp,
+        "ceddTreeBySp": cedd_tree_by_sp,
     }
     return outdoor, habitat, kfbg_tree_links
 

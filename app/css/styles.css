@@ -3192,3 +3192,60 @@ body.has-map-fullscreen {
   border-color: var(--primary);
   background: var(--primary-soft);
 }
+
+/* v3.15.0: DSD Eco-River Interactive Flora Checklist inside Map Popup */
+.river-flora-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+}
+.river-flora-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.river-flora-filter {
+  width: 150px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-family: inherit;
+}
+.river-flora-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 155px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.river-flora-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.76rem;
+  text-decoration: none;
+  transition: border-color 0.12s, background-color 0.12s;
+}
+.river-flora-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.river-flora-chip em {
+  font-size: 0.71rem;
+  color: var(--ink-3);
+}

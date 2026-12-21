@@ -1432,6 +1432,24 @@ export function getOvtTreesForSpecies(spId) {
   return state.vaultKfbg?.ovtBySp?.[spId] || [];
 }
 
+/** v3.15.0: Instant lookup of DSD Eco-Rivers where this species was officially surveyed (26 rivers / 783 HK spp.). */
+export function getEcoRiversForSpecies(spId) {
+  if (!isVaultUnlocked() || !spId) return [];
+  return state.vaultKfbg?.ecoRiverBySp?.[spId] || [];
+}
+
+/** v3.15.0: Instant lookup of offline DSD Trees (3,255 trees / 122 spp.) for a species. */
+export function getDsdTreesForSpecies(spId) {
+  if (!isVaultUnlocked() || !spId) return null;
+  return state.vaultKfbg?.dsdTreeBySp?.[spId] || null;
+}
+
+/** v3.15.0: Instant lookup of offline CEDD Trees (73 trees / 27 spp.) for a species. */
+export function getCeddTreesForSpecies(spId) {
+  if (!isVaultUnlocked() || !spId) return null;
+  return state.vaultKfbg?.ceddTreeBySp?.[spId] || null;
+}
+
 /** Match an arbitrary live tree's scientific or Chinese name to an HK Flora species record. */
 export function matchSpeciesBySciOrZh(sciRaw, zhRaw) {
   const bi = String(sciRaw || '').replace(/\([^)]*\)/g, ' ').trim().split(/\s+/).slice(0, 2).join(' ').toLowerCase();
@@ -1495,7 +1513,12 @@ export async function findNearestOutdoorLandmark(lat, lng) {
 
   let bestPark = null;
   let bestParkDist = 2500;
-  for (const pk of [...(od.points?.parks_lcsd || []), ...(od.points?.country_parks || [])]) {
+  for (const pk of [
+    ...(od.points?.parks_lcsd || []),
+    ...(od.points?.country_parks || []),
+    ...(od.points?.dsd_eco_rivers || []),
+    ...(od.points?.marine_parks || []),
+  ]) {
     if (Math.abs(pk.lat - lat) > 0.03 || Math.abs(pk.lng - lng) > 0.03) continue;
     const d = haversineMeters(lat, lng, pk.lat, pk.lng);
     if (d < bestParkDist) {

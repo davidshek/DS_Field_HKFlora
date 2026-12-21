@@ -40,14 +40,18 @@ export const LAYER_GROUPS = [
       { key: 'ovt', label: '🏛️ 古樹名木及石牆樹', kind: 'point', color: '#B45309', r: 5.5, shape: 'diamond', minZoom: 9 },
       { key: 'parks_lcsd', label: '🏞️ 公園及動植物公園', kind: 'point', color: '#0D9488', r: 5, shape: 'circle', minZoom: 10 },
       { key: 'country_parks', label: '🏔️ 郊野公園', kind: 'point', color: '#15803D', r: 6.5, shape: 'square', minZoom: 9 },
+      { key: 'dsd_eco_rivers', label: '🏞️ 渠務署生態河道 (附植物名錄)', kind: 'point', color: '#0369A1', r: 6.5, shape: 'square', minZoom: 9 },
+      { key: 'marine_parks', label: '🏝️ 海岸公園及保護區', kind: 'point', color: '#0284C7', r: 6.2, shape: 'diamond', minZoom: 9 },
       { key: 'eco_streams', label: '🌊 具重要生態價值河溪', kind: 'polyline', color: '#0284C7', width: 2.8 },
       { key: 'habitat_map', label: '🗺️ 全港陸地生境地圖 (離線)', kind: 'polygon', color: '#65A30D' },
     ],
   },
   {
     id: 'live_trees',
-    title: '🌲 43.9 萬棵官方樹庫（聯網 z15+ 掃描）',
+    title: '🌲 全港 44.2 萬棵官方樹庫（離線＋聯網）',
     layers: [
+      { key: 'dsd_trees', label: '🌊 渠務署樹木 (離線 3,255)', kind: 'point', color: '#0891B2', r: 4.8, shape: 'circle', minZoom: 12 },
+      { key: 'cedd_trees', label: '🏗️ 土拓署設施樹木 (離線 73)', kind: 'point', color: '#EA580C', r: 5.2, shape: 'circle', minZoom: 10 },
       { key: 'live_afcd_trees', label: '🌲 郊野公園場地樹木 (7,168)', kind: 'live_point', color: '#15803D', r: 4.5, shape: 'circle', minZoom: 15 },
       { key: 'live_lcsd_major', label: '🏞️ 大型公園樹木 (29,874)', kind: 'live_point', color: '#0D9488', r: 4.5, shape: 'circle', minZoom: 15 },
       { key: 'live_lcsd_venues', label: '🏙️ 康文署其他場地樹 (99,420)', kind: 'live_point', color: '#0284C7', r: 4.2, shape: 'circle', minZoom: 15 },
@@ -237,12 +241,19 @@ export async function renderMapView(root, params) {
   if (spParam) {
     const twHits = (od.points?.treewalks || []).filter((x) => x.spId === spParam);
     const ovtHits = (od.points?.ovt || []).filter((x) => x.spId === spParam);
+    const dsdHits = (od.points?.dsd_trees || []).filter((x) => x.spId === spParam);
+    const ceddHits = (od.points?.cedd_trees || []).filter((x) => x.spId === spParam);
+    const rivHits = (od.points?.dsd_eco_rivers || []).filter((x) => (x.flora || []).some((f) => f.id === spParam));
     if (twHits.length) setLayerOn('treewalks', true);
     if (ovtHits.length) setLayerOn('ovt', true);
-    const combined = [...twHits, ...ovtHits];
+    if (dsdHits.length) setLayerOn('dsd_trees', true);
+    if (ceddHits.length) setLayerOn('cedd_trees', true);
+    if (rivHits.length) setLayerOn('dsd_eco_rivers', true);
+    const combined = [...twHits, ...ovtHits, ...dsdHits, ...ceddHits, ...rivHits];
     if (combined.length) {
       viewState.highlightId = combined[0].id;
-      initialFocus = { items: combined, first: combined[0], layerKey: twHits.length ? 'treewalks' : 'ovt' };
+      const firstKey = twHits.length ? 'treewalks' : (ovtHits.length ? 'ovt' : (dsdHits.length ? 'dsd_trees' : (ceddHits.length ? 'cedd_trees' : 'dsd_eco_rivers')));
+      initialFocus = { items: combined, first: combined[0], layerKey: firstKey };
     }
   } else if (layerParam && idParam) {
     setLayerOn(layerParam, true);
@@ -275,14 +286,16 @@ export async function renderMapView(root, params) {
     return 0;
   };
 
+  const totalLayerCount = LAYER_GROUPS.reduce((acc, g) => acc + g.layers.length, 0);
+
   root.innerHTML = `
     <div class="page-hero" style="margin-bottom:10px;">
       <div>
         <h1>🗺️ 香港郊野與賞樹綜合地圖</h1>
-        <p>整合 <strong>29 項</strong>香港政府開放空間數據（168 條遠足徑 · 213 塊樹木研習徑解說牌 · 738 棵古樹名木 · 1,078 標距柱 · 離線陸地生境地圖 · 聯網查全港 <strong>43.9 萬棵</strong>官方樹木），預設保持極簡，按「🗂️ 圖層」自由開關！</p>
+        <p>整合 <strong>${totalLayerCount} 項</strong>香港政府開放空間數據（168 條遠足徑 · 213 塊樹木解說牌 · 738 棵古樹名木 · 26 條生態河道植物名錄 · 3,328 棵離線渠務／土拓署樹 · 9 海岸公園 · 離線生境地圖 · 聯網查 <strong>43.9 萬棵</strong>官方樹），預設極簡，按「🗂️ 圖層」自由開關！</p>
       </div>
       <div class="pill-bar" style="gap:7px;">
-        <button type="button" id="btn-toggle-drawer" class="btn btn-primary btn-sm">🗂️ 圖層控制 (<span id="active-lyr-cnt">${getActiveLayerCount()}</span>/29)</button>
+        <button type="button" id="btn-toggle-drawer" class="btn btn-primary btn-sm">🗂️ 圖層控制 (<span id="active-lyr-cnt">${getActiveLayerCount()}</span>/${totalLayerCount})</button>
         <button type="button" id="btn-sync-closures" class="btn btn-sm btn-soft" title="聯網更新漁護署最新封閉路徑與封閉設施">🔄 同步封閉通告</button>
         <a href="#/notebook?tab=map" class="btn btn-sm">📓 野外紀錄</a>
       </div>
@@ -351,7 +364,7 @@ export async function renderMapView(root, params) {
     <!-- Map Canvas Container + Dynamic Status Strip + Fullscreen Floating HUD -->
     <div id="omap-stage-wrap" style="position:relative;">
       <div id="omap-fs-hud" class="omap-fs-hud" hidden>
-        <button type="button" id="fs-btn-drawer" class="btn btn-sm btn-primary">🗂️ 圖層 (<span id="fs-active-lyr-cnt">${getActiveLayerCount()}</span>/29)</button>
+        <button type="button" id="fs-btn-drawer" class="btn btn-sm btn-primary">🗂️ 圖層 (<span id="fs-active-lyr-cnt">${getActiveLayerCount()}</span>/${totalLayerCount})</button>
         <button type="button" id="fs-btn-search" class="btn btn-sm btn-soft">🔍 搜尋</button>
         <button type="button" id="fs-btn-exit" class="btn btn-sm">✕ 退出全螢幕</button>
       </div>
@@ -532,7 +545,7 @@ export async function renderMapView(root, params) {
             shape: def.shape,
             minZoom: def.minZoom || 9,
             label: item.t,
-            labelMinZoom: (def.key === 'treewalks' || def.key === 'country_parks' || def.key === 'geopark_vc') ? 15 : 17,
+            labelMinZoom: (def.key === 'treewalks' || def.key === 'country_parks' || def.key === 'geopark_vc' || def.key === 'dsd_eco_rivers' || def.key === 'marine_parks') ? 14 : (def.key === 'dsd_trees' || def.key === 'cedd_trees' ? 18 : 17),
             highlight: viewState.highlightId === item.id,
             data: { layerKey: def.key, item },
           });
@@ -681,9 +694,75 @@ export async function renderMapView(root, params) {
       return;
     }
 
-    // POI dot popup (Tree Walk panel, OVT, Distance Post, Live Tree, Facility, etc.)
+    // Special rich popup for DSD Eco-Rivers (26 rivers + official surveyed HK Flora list!)
+    if (d.layerKey === 'dsd_eco_rivers') {
+      const floraEntries = (item.flora || [])
+        .map((f) => {
+          const sp = state.spById.get(f.id);
+          if (!sp) return null;
+          return {
+            id: sp.id,
+            zh: taxonDisplayZh(sp) || sp.sShort || sp.sci,
+            sci: sp.sShort || sp.sci || '',
+            yr: f.yr || '',
+            q: normalizeSearch(`${taxonDisplayZh(sp)} ${sp.sShort || ''} ${sp.sci || ''}`),
+          };
+        })
+        .filter(Boolean)
+        .sort((a, b) => a.zh.localeCompare(b.zh, 'zh-Hant'));
+
+      const renderChips = (list) =>
+        list.slice(0, 80).map((fp) => `
+          <a href="${taxonUrl('species', fp.id)}" class="river-flora-chip" title="調查年份：${esc(fp.yr || '官方紀錄')} — 按此開啟雙語植物詳情">
+            <strong>${esc(fp.zh)}</strong>
+            <em>${esc(fp.sci)}</em>
+          </a>`).join('')
+        + (list.length > 80 ? `<span style="font-size:0.74rem; color:var(--ink-3); padding:3px 6px;">…尚有 ${list.length - 80} 種，可用右上搜尋框篩選</span>` : '');
+
+      mapInst.popupSlot.innerHTML = `
+        <div class="map-popup map-popup-multi">
+          <div style="flex:1; min-width:0;">
+            <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+              <div>
+                <div style="font-weight:800; font-size:0.98rem; color:var(--primary);">🏞️ ${esc(item.t)}</div>
+                ${item.en && item.en !== item.t ? `<div style="font-size:0.8rem; color:var(--ink-2);">${esc(item.en)}</div>` : ''}
+              </div>
+              <button type="button" class="btn-close" id="omp-close" style="width:26px; height:26px; font-size:1rem;">&times;</button>
+            </div>
+            <div class="pill-bar" style="gap:5px; margin-top:4px;">
+              <span class="badge badge-both">渠務署《識河惜生態》河道</span>
+              ${item.sub ? `<span class="badge badge-sz">📍 ${esc(item.sub)}</span>` : ''}
+              <span class="badge badge-native">🌿 官方錄得 ${floraEntries.length} 種香港植物</span>
+            </div>
+            ${item.intro ? `<p style="margin:6px 0 4px; font-size:0.81rem; line-height:1.5; color:var(--ink-2);">${esc(item.intro)}</p>` : ''}
+            ${floraEntries.length ? `
+              <div class="river-flora-box">
+                <div class="river-flora-head">
+                  <strong style="font-size:0.8rem; color:var(--primary);">🌿 本河道實地調查錄得植物（點擊直達圖鑑）</strong>
+                  <input type="search" id="omp-river-filter" class="river-flora-filter" placeholder="篩選河道植物名…" autocomplete="off" />
+                </div>
+                <div id="omp-river-list" class="river-flora-list">${renderChips(floraEntries)}</div>
+              </div>` : ''}
+            <div class="pill-bar" style="gap:6px; margin-top:8px;">
+              ${item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener" class="btn btn-sm btn-primary">📄 官方完整物種名錄 PDF ↗</a>` : ''}
+              <a href="https://www.google.com/maps/search/?api=1&query=${item.lat},${item.lng}" target="_blank" rel="noopener" class="btn btn-sm btn-soft">Google Maps 導航 ↗</a>
+            </div>
+          </div>
+        </div>`;
+      mapInst.popupSlot.querySelector('#omp-close')?.addEventListener('click', () => (mapInst.popupSlot.innerHTML = ''));
+      const rfInp = mapInst.popupSlot.querySelector('#omp-river-filter');
+      const rfList = mapInst.popupSlot.querySelector('#omp-river-list');
+      rfInp?.addEventListener('input', () => {
+        const q = normalizeSearch(rfInp.value);
+        const sub = q ? floraEntries.filter((x) => x.q.includes(q)) : floraEntries;
+        if (rfList) rfList.innerHTML = sub.length ? renderChips(sub) : `<span style="font-size:0.78rem; color:var(--ink-3); padding:4px;">無符合「${esc(rfInp.value)}」的河道植物</span>`;
+      });
+      return;
+    }
+
+    // POI dot popup (Tree Walk panel, OVT, DSD/CEDD Tree, Distance Post, Live Tree, Facility, etc.)
     let matchedSp = item.spId ? state.spById.get(item.spId) : null;
-    if (!matchedSp && (d.layerKey === 'treewalks' || d.layerKey === 'ovt' || LIVE_TREE_SOURCES[d.layerKey])) {
+    if (!matchedSp && (d.layerKey === 'treewalks' || d.layerKey === 'ovt' || d.layerKey === 'dsd_trees' || d.layerKey === 'cedd_trees' || LIVE_TREE_SOURCES[d.layerKey])) {
       matchedSp = matchSpeciesBySciOrZh(item.en, item.t);
     }
 

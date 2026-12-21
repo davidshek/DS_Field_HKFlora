@@ -3497,12 +3497,14 @@ def main() -> None:
     outdoor_data, habitat_data, outdoor_kfbg_links = compile_hk_outdoor_and_habitat(outdoor_sps_all, REF_DIR)
     od_st = outdoor_data["stats"]
     print(
-        f"      HK Gov Outdoor & Trees (29 APIs): {od_st['offlineLayers']} offline layers "
+        f"      HK Gov Outdoor & Trees (33 APIs): {od_st['offlineLayers']} offline layers "
         f"({od_st['polylineTotal']} polylines, {od_st['pointTotal']} points) | "
         f"Tree Walks={od_st['treeWalkMatched']}/{od_st['treeWalkPanels']} ({od_st['treeWalkSpecies']} spp.), "
         f"OVT={od_st['ovtMatched']}/{od_st['ovtTotal']} ({od_st['ovtSpecies']} spp.) | "
-        f"Habitat={od_st['habitatPolygons']} polygons ({od_st['habitatClasses']} classes) | "
-        f"HyD SPEC_TYPE={od_st['hydSpeciesCodes']} codes"
+        f"DSD Rivers={od_st['dsdEcoRivers']} ({od_st['dsdEcoRiverSpecies']} spp., {od_st['dsdEcoRiverLinks']} links), "
+        f"DSD Trees={od_st['dsdTreesMatched']}/{od_st['dsdTreesTotal']} ({od_st['dsdTreesSpecies']} spp.), "
+        f"CEDD Trees={od_st['ceddTreesMatched']}/{od_st['ceddTreesTotal']}, Marine Parks={od_st['marineParks']} | "
+        f"Habitat={od_st['habitatPolygons']} polygons ({od_st['habitatClasses']} classes)"
     )
 
     # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
@@ -3630,12 +3632,22 @@ def main() -> None:
             "hkOvtTotal": od_st["ovtTotal"],
             "hkOvtMatched": od_st["ovtMatched"],
             "hkOvtSpecies": od_st["ovtSpecies"],
+            "hkDsdEcoRivers": od_st["dsdEcoRivers"],
+            "hkDsdEcoRiverSpecies": od_st["dsdEcoRiverSpecies"],
+            "hkDsdEcoRiverLinks": od_st["dsdEcoRiverLinks"],
+            "hkDsdTreesTotal": od_st["dsdTreesTotal"],
+            "hkDsdTreesSpecies": od_st["dsdTreesSpecies"],
+            "hkCeddTreesTotal": od_st["ceddTreesTotal"],
+            "hkMarineParks": od_st["marineParks"],
             "hkHabitatPolygons": od_st["habitatPolygons"],
             "hkHabitatClasses": od_st["habitatClasses"],
             "hkLiveTreesTotal": 438471,
         },
         "treeWalkBySp": outdoor_kfbg_links["treeWalkBySp"],
         "ovtBySp": outdoor_kfbg_links["ovtBySp"],
+        "ecoRiverBySp": outdoor_kfbg_links["ecoRiverBySp"],
+        "dsdTreeBySp": outdoor_kfbg_links["dsdTreeBySp"],
+        "ceddTreeBySp": outdoor_kfbg_links["ceddTreeBySp"],
         "hkClassicsIndex": {
             "bentham": {
                 "f": sorted(bentham_data["families"].keys()),
@@ -3853,7 +3865,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.14.1"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.15.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3903,7 +3915,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.14.1",
+        "appVersion": "3.15.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),

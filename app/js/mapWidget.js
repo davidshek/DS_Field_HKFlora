@@ -1186,6 +1186,48 @@ export class HKMapWidget {
         }
       };
 
+      // z20-z21 Spiderfy: fan out identical/near-identical GPS dots into a neat mini-ring with spokes
+      // so clicking '🔍 再放大散開' visibly separates overlapping trees into individually clickable dots!
+      if (!shouldCluster && this.zoom >= 20 && singles.length >= 2) {
+        const microCells = new Map();
+        for (const s of singles) {
+          const mk = `${Math.round(s.x / 10)},${Math.round(s.y / 10)}`;
+          let g = microCells.get(mk);
+          if (!g) { g = []; microCells.set(mk, g); }
+          g.push(s);
+        }
+        ctx.save();
+        for (const grp of microCells.values()) {
+          if (grp.length < 2) continue;
+          const ax = grp.reduce((acc, s) => acc + s.x, 0) / grp.length;
+          const ay = grp.reduce((acc, s) => acc + s.y, 0) / grp.length;
+          const n = grp.length;
+          for (let i = 0; i < n; i++) {
+            const ringIdx = i < 10 ? 0 : 1;
+            const ringCount = ringIdx === 0 ? Math.min(n, 10) : (n - 10);
+            const posInRing = ringIdx === 0 ? i : (i - 10);
+            const rad = ringIdx === 0 ? Math.min(28, 15 + ringCount * 1.4) : 36;
+            const ang = (posInRing / ringCount) * Math.PI * 2 - Math.PI / 2 + ringIdx * 0.3;
+            const fx = ax + Math.cos(ang) * rad;
+            const fy = ay + Math.sin(ang) * rad;
+            ctx.beginPath();
+            ctx.moveTo(ax, ay);
+            ctx.lineTo(fx, fy);
+            ctx.strokeStyle = 'rgba(26, 36, 32, 0.48)';
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+            grp[i].x = fx;
+            grp[i].y = fy;
+          }
+          // Subtle true-position center anchor pin
+          ctx.beginPath();
+          ctx.arc(ax, ay, 3, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(26, 36, 32, 0.55)';
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Draw singles first, then clusters, then highlighted dot always on top
       for (const s of singles) drawSingleDot(s);
 

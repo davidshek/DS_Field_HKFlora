@@ -338,9 +338,23 @@ export async function querySpeciesInHkTreeApis(sciShort, zhName, hydSpecDomain) 
 export async function queryViewportLiveTrees(layerKey, bounds, hydSpecDomain) {
   const src = LIVE_TREE_SOURCES[layerKey];
   if (!src || !bounds) return [];
-  // Quantize bbox to ~0.002 deg (~220m) so slight nudges hit cache cleanly
-  const q = (v) => Math.round(v * 500) / 500;
-  const minLat = q(bounds.minLat), minLng = q(bounds.minLng), maxLat = q(bounds.maxLat), maxLng = q(bounds.maxLng);
+  // Outward-padded quantization (floor min / ceil max + >=0.0006 deg min span)
+  // so ultra-deep zooms (z19-z21) NEVER collapse to a zero-area bbox!
+  const step = (bounds.zoom || 15) >= 19 ? 2000 : 1000;
+  let minLat = Math.floor(bounds.minLat * step) / step;
+  let maxLat = Math.ceil(bounds.maxLat * step) / step;
+  let minLng = Math.floor(bounds.minLng * step) / step;
+  let maxLng = Math.ceil(bounds.maxLng * step) / step;
+  if (maxLat - minLat < 0.0006) {
+    const mid = (bounds.minLat + bounds.maxLat) / 2;
+    minLat = Number((mid - 0.00035).toFixed(5));
+    maxLat = Number((mid + 0.00035).toFixed(5));
+  }
+  if (maxLng - minLng < 0.0006) {
+    const mid = (bounds.minLng + bounds.maxLng) / 2;
+    minLng = Number((mid - 0.00035).toFixed(5));
+    maxLng = Number((mid + 0.00035).toFixed(5));
+  }
   const cKey = `${layerKey}|${minLat},${minLng},${maxLat},${maxLng}`;
   if (_viewportCache.has(cKey)) return _viewportCache.get(cKey);
 

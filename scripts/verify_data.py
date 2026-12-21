@@ -210,7 +210,7 @@ def main() -> None:
         for forbidden in (
             '"zhTW"', '"kfbgNo"', '"hkTree"', "S_HKTREE_", "香港觀賞樹木彙編",
             '"hasCnFlora"', "中国维管植物", "中國維管植物", '"src":"cn"', '"F_acanthochlamydaceae"', '"F_biebersteiniaceae"',
-            '"treeWalkBySp"', '"ovtBySp"', '"hydSpecDomain"', "古樹名木及石牆樹",
+            '"treeWalkBySp"', '"ovtBySp"', '"ecoRiverBySp"', '"dsdTreeBySp"', '"hydSpecDomain"', "古樹名木及石牆樹", "渠務署生態河道",
             "Mabberley's Plant-Book",
             "Dictionary of Bible Plants", "Botany for Gardeners", '"biblePlants"', "香港有趣植物", '"hkFun"',
             "Atlas of Poisonous Plants", "毒理學參考化驗室", '"hkPoison"', "S_POISON_", "Amanita farinosa",
@@ -344,21 +344,30 @@ def main() -> None:
         f"{kb_st['matchedGenera']} gens [HK={kb_st['hkGenera']}], 0 garbled)"
     )
 
-    # Verify v3.14.0 HK Outdoor (24 offline layers) & Territory-wide Habitat Map Vaults
+    # Verify v3.14.0 + v3.15.0 HK Outdoor (28 offline layers) & Territory-wide Habitat Map Vaults
     v_od = decrypt_vault_to_json(DATA_DIR / "vault_hk_outdoor.enc", pw)
     od_st = v_od.get("stats", {})
-    assert od_st.get("offlineLayers") == 24, f"Expected 24 offline outdoor layers, got {od_st}"
+    assert od_st.get("offlineLayers") == 28, f"Expected 28 offline outdoor layers, got {od_st}"
     assert od_st.get("hikingTrails", 0) >= 160, f"Low hiking trails count: {od_st}"
     assert od_st.get("treeWalkPanels", 0) >= 200 and od_st.get("treeWalkMatched", 0) >= 200, f"Low tree walk match: {od_st}"
     assert od_st.get("ovtTotal", 0) >= 700 and od_st.get("ovtMatched", 0) >= 700, f"Low OVT match: {od_st}"
+    assert od_st.get("dsdEcoRivers") == 26, f"Expected 26 DSD Eco-Rivers, got {od_st}"
+    assert od_st.get("dsdEcoRiverSpecies", 0) >= 700 and od_st.get("dsdEcoRiverLinks", 0) >= 4000, f"Low DSD Eco-River flora match: {od_st}"
+    assert od_st.get("dsdTreesTotal", 0) >= 3200 and od_st.get("dsdTreesMatched", 0) >= 2800, f"Low DSD Trees match: {od_st}"
+    assert od_st.get("ceddTreesTotal", 0) >= 70 and od_st.get("ceddTreesMatched", 0) >= 65, f"Low CEDD Trees match: {od_st}"
+    assert od_st.get("marineParks") == 9, f"Expected 9 Marine Parks, got {od_st}"
     assert od_st.get("distancePosts", 0) >= 1000, f"Low distance posts count: {od_st}"
     assert len(v_od.get("hydSpecDomain", {})) >= 750, f"Low HyD SPEC_TYPE domain count: {len(v_od.get('hydSpecDomain', {}))}"
     assert len(v_kfbg.get("treeWalkBySp", {})) >= 80, f"Low treeWalkBySp in vault_kfbg: {len(v_kfbg.get('treeWalkBySp', {}))}"
     assert len(v_kfbg.get("ovtBySp", {})) >= 65, f"Low ovtBySp in vault_kfbg: {len(v_kfbg.get('ovtBySp', {}))}"
+    assert len(v_kfbg.get("ecoRiverBySp", {})) >= 700, f"Low ecoRiverBySp in vault_kfbg: {len(v_kfbg.get('ecoRiverBySp', {}))}"
+    assert len(v_kfbg.get("dsdTreeBySp", {})) >= 110, f"Low dsdTreeBySp in vault_kfbg: {len(v_kfbg.get('dsdTreeBySp', {}))}"
+    assert len(v_kfbg.get("ceddTreeBySp", {})) >= 20, f"Low ceddTreeBySp in vault_kfbg: {len(v_kfbg.get('ceddTreeBySp', {}))}"
     print(
         f"PASS: vault_hk_outdoor.enc decrypted & verified! "
-        f"({od_st['offlineLayers']} layers, {od_st['hikingTrails']} trails, {od_st['treeWalkMatched']}/{od_st['treeWalkPanels']} tree walks [{len(v_kfbg['treeWalkBySp'])} spp.], "
-        f"{od_st['ovtMatched']}/{od_st['ovtTotal']} OVT [{len(v_kfbg['ovtBySp'])} spp.], {od_st['distancePosts']} distance posts, {len(v_od['hydSpecDomain'])} HyD codes)"
+        f"({od_st['offlineLayers']} layers, {od_st['hikingTrails']} trails, {od_st['treeWalkMatched']}/{od_st['treeWalkPanels']} tree walks, "
+        f"{od_st['ovtMatched']}/{od_st['ovtTotal']} OVT, {od_st['dsdEcoRivers']} DSD rivers [{od_st['dsdEcoRiverSpecies']} spp./{od_st['dsdEcoRiverLinks']} links], "
+        f"{od_st['dsdTreesMatched']}/{od_st['dsdTreesTotal']} DSD trees, {od_st['ceddTreesMatched']}/{od_st['ceddTreesTotal']} CEDD trees, {od_st['marineParks']} marine parks)"
     )
 
     v_hab = decrypt_vault_to_json(DATA_DIR / "vault_hk_habitat.enc", pw)

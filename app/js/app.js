@@ -142,7 +142,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.14.1'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.15.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
@@ -158,7 +158,7 @@ function openSettingsDialog() {
         • ✝️ 聖經植物詞典 (A Dictionary of Bible Plants)：${vs.biblePlants || 87} 種聖經植物原著考據、希伯來／希臘詞源與經文引用<br/>
         • 🌱 植物課堂 (Botany for Gardeners)：${vs.botanyChapters || 12} 章 ${vs.botanySections || 90} 節英文植物學課程 ＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
         • 📜 The Hong Kong Naturalist (1930–1941)：${vs.hkNatIssues || 36} 期 ${vs.hkNatArticles || 443} 篇全文（${vs.hkNatBotanyArticles || 96} 篇植物 · 連結 ${vs.hkNatLinkedTaxa || 693} 個香港植物）<br/>
-        • 🗺️ 香港郊野與官方樹木圖資（29 個政府空間數據集）：${vs.hkHikingTrails || 168} 條遠足徑 · ${vs.hkTreeWalkPanels || 213} 塊樹木研習徑解說牌（${vs.hkTreeWalkSpecies || 87} 種植物） · ${vs.hkOvtTotal || 738} 棵古樹名木及石牆樹（${vs.hkOvtSpecies || 71} 種） · ${(vs.hkDistancePosts || 1078).toLocaleString()} 支 UTM 標距柱 · 全港 ${vs.hkHabitatClasses || 16} 類離線陸地生境地圖（${(vs.hkHabitatPolygons || 5614).toLocaleString()} 多邊形） · 聯網即查 438,471 棵官方樹庫<br/>
+        • 🗺️ 香港郊野與官方樹木圖資（${vs.hkOutdoorLayers || 33} 個政府空間數據集）：${vs.hkHikingTrails || 168} 條遠足徑 · ${vs.hkTreeWalkPanels || 213} 塊樹木研習徑解說牌（${vs.hkTreeWalkSpecies || 88} 種） · ${vs.hkOvtTotal || 738} 棵古樹名木（${vs.hkOvtSpecies || 72} 種） · 🏞️ ${vs.hkDsdEcoRivers || 26} 條渠務署生態河道（雙向連結 ${vs.hkDsdEcoRiverSpecies || 783} 種河岸植物） · 🌊 ${(vs.hkDsdTreesTotal || 3255).toLocaleString()} 棵渠務署離線樹木 ＋ ${vs.hkCeddTreesTotal || 73} 棵土拓署樹木 · 🏝️ ${vs.hkMarineParks || 9} 個海岸公園 · ${(vs.hkDistancePosts || 1078).toLocaleString()} 支 UTM 標距柱 · 全港 ${vs.hkHabitatClasses || 16} 類離線生境地圖（${(vs.hkHabitatPolygons || 5614).toLocaleString()} 多邊形） · 聯網即查 438,471 棵官方樹庫<br/>
         • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
         • 🏛️ 拉丁學名詞源：${(vs.latinTerms || 0).toLocaleString()} 詞 ＋ ${(vs.latinLore || 0).toLocaleString()} 條花語典故（4 本權威參考書）<br/>
         ` : ''}

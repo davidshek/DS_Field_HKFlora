@@ -13,7 +13,10 @@ import {
   esc,
   explainLatinName,
   fmtZh,
+  getCeddTreesForSpecies,
   getCnFloraInfo,
+  getDsdTreesForSpecies,
+  getEcoRiversForSpecies,
   getEffectivePhotoRecord,
   getFamilyDetail,
   getFamilyGuides,
@@ -2592,10 +2595,13 @@ function renderHkClassicsCard(rank, id, detail, isFernTaxon, regKey) {
   `;
 }
 
-// ---------------- v3.14.0: HK Real-World Tree Locations Card (Offline Tree Walks + OVT + Live 439K Tree APIs) ----------------
+// ---------------- v3.14.0 + v3.15.0: HK Real-World Tree & Eco-River Locations Card ----------------
 function renderHkTreeLocationsCard(spId, detail, regKey) {
   const twList = getTreeWalkPanelsForSpecies(spId);
   const ovtList = getOvtTreesForSpecies(spId);
+  const ecoRivers = getEcoRiversForSpecies(spId);
+  const dsdTrees = getDsdTreesForSpecies(spId);
+  const ceddTrees = getCeddTreesForSpecies(spId);
   const pt = String(detail.plantType || '');
   const isWoodyLike =
     /喬木|灌木|樹|棕|竹|裸子|木本/.test(pt)
@@ -2604,14 +2610,17 @@ function renderHkTreeLocationsCard(spId, detail, regKey) {
     || !!detail.hkTree
     || !!detail.hkOmnibus;
 
-  // Show for every species with offline Tree Walk / OVT records OR woody/tree plant types
-  if (!twList.length && !ovtList.length && !isWoodyLike) return '';
+  const hasAnyOffline = twList.length || ovtList.length || ecoRivers.length || dsdTrees || ceddTrees;
+  if (!hasAnyOffline && !isWoodyLike) return '';
 
   const cKey = regKey('sec_hktreeloc');
   const collapsed = isSectionCollapsed(cKey);
   const badges = [];
   if (twList.length) badges.push(`<span class="badge badge-native">🌳 樹木研習徑 ${twList.length} 處</span>`);
   if (ovtList.length) badges.push(`<span class="badge badge-ochre-soft">🏛️ 古樹名木 ${ovtList.length} 棵</span>`);
+  if (ecoRivers.length) badges.push(`<span class="badge badge-both">🏞️ 生態河道 ${ecoRivers.length} 條</span>`);
+  if (dsdTrees?.cnt) badges.push(`<span class="badge badge-hk">🌊 渠務署樹 ${dsdTrees.cnt} 棵</span>`);
+  if (ceddTrees?.cnt) badges.push(`<span class="badge badge-sz">🏗️ 土拓署樹 ${ceddTrees.cnt} 棵</span>`);
   if (!badges.length) badges.push(`<span class="badge badge-sz">🌲 支援聯網查 43.9 萬棵樹庫</span>`);
 
   return `
@@ -2619,11 +2628,11 @@ function renderHkTreeLocationsCard(spId, detail, regKey) {
       <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
         style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🌳 香港實地賞樹位置（樹木研習徑 · 古樹名木 · 官方樹庫）</h3>
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🌳 香港實地賞樹與野外分佈位置（離線名錄 · 官方樹庫）</h3>
           ${badges.join('')}
         </div>
         <div class="pill-bar" style="gap:6px; margin-left:auto;">
-          ${(twList.length || ovtList.length) ? `<a href="#/map?sp=${encodeURIComponent(spId)}" class="btn btn-sm btn-soft" data-no-toggle>🗺️ 在郊野地圖顯示</a>` : ''}
+          ${hasAnyOffline ? `<a href="#/map?sp=${encodeURIComponent(spId)}" class="btn btn-sm btn-soft" data-no-toggle>🗺️ 在郊野地圖顯示</a>` : ''}
           ${renderCollapseChevron(collapsed)}
         </div>
       </div>
@@ -2648,14 +2657,44 @@ function renderHkTreeLocationsCard(spId, detail, regKey) {
             <div class="hk-tree-loc-grid">
               ${ovtList.slice(0, 8).map((ov) => `
                 <a href="#/map?layer=ovt&id=${encodeURIComponent(ov.id)}" class="hk-tree-loc-item">
-                  <strong style="font-size:0.84rem; color:#B45309;">🏛️ ${esc(ov.ref || ov.id)}</strong>
+                  <strong style="font-size:0.84rem; color:#B45309;">🏛️ ${esc(ov.no || ov.id)}</strong>
                   <span style="font-size:0.78rem; color:var(--ink-2);">${esc(ov.loc || '香港')}</span>
-                  ${ov.h || ov.dbh ? `<span style="font-size:0.74rem; color:var(--ink-3);">${ov.h ? `高 ${ov.h}m` : ''}${ov.h && ov.dbh ? ' · ' : ''}${ov.dbh ? `胸徑 ${ov.dbh}mm` : ''}</span>` : ''}
                 </a>`).join('')}
             </div>
             ${ovtList.length > 8 ? `<div style="font-size:0.77rem; color:var(--ink-3); margin-top:5px;">尚有 ${ovtList.length - 8} 棵古樹名木，請按右上角「🗺️ 在郊野地圖顯示」一次過在地圖查看。</div>` : ''}
           </div>` : ''}
 
+        ${ecoRivers.length ? `
+          <div style="margin-bottom:10px;">
+            <div style="font-weight:700; font-size:0.86rem; color:#0369A1;">🏞️ 渠務署《識河惜生態》河道實地調查紀錄（離線即睇 · 共 ${ecoRivers.length} 條河道）</div>
+            <div class="hk-tree-loc-grid">
+              ${ecoRivers.slice(0, 12).map((rv) => `
+                <a href="#/map?layer=dsd_eco_rivers&id=${encodeURIComponent(rv.id)}" class="hk-tree-loc-item">
+                  <strong style="font-size:0.84rem; color:#0369A1;">🏞️ ${esc(rv.name)}</strong>
+                  <span style="font-size:0.76rem; color:var(--ink-3);">${esc(rv.dist || '香港')}${rv.yr ? ` · 調查年份 ${esc(rv.yr)}` : ''} · 跳轉地圖 →</span>
+                </a>`).join('')}
+            </div>
+            ${ecoRivers.length > 12 ? `<div style="font-size:0.77rem; color:var(--ink-3); margin-top:5px;">尚有 ${ecoRivers.length - 12} 條河道，請按右上角「🗺️ 在郊野地圖顯示」一次過定位全部河道。</div>` : ''}
+          </div>` : ''}
+
+        ${(dsdTrees?.cnt || ceddTrees?.cnt) ? `
+          <div style="margin-bottom:10px;">
+            <div style="font-weight:700; font-size:0.86rem; color:#0891B2;">
+              🌊 渠務署／土拓署離線登記樹木（${dsdTrees?.cnt ? `渠務署 ${dsdTrees.cnt} 棵` : ''}${dsdTrees?.cnt && ceddTrees?.cnt ? ' · ' : ''}${ceddTrees?.cnt ? `土拓署 ${ceddTrees.cnt} 棵` : ''}）
+            </div>
+            <div class="pill-bar" style="gap:6px; margin-top:6px;">
+              ${(dsdTrees?.locs || []).map((l) => `
+                <a href="#/map?layer=dsd_trees&id=${encodeURIComponent(l.id)}" class="river-flora-chip">
+                  <strong>🌊 ${esc(l.loc)}</strong><em>(${l.cnt} 棵)</em>
+                </a>`).join('')}
+              ${ceddTrees?.cnt ? `
+                <a href="#/map?layer=cedd_trees&id=${encodeURIComponent(ceddTrees.firstId)}" class="river-flora-chip">
+                  <strong>🏗️ 土拓署設施</strong><em>(${ceddTrees.cnt} 棵)</em>
+                </a>` : ''}
+            </div>
+          </div>` : ''}
+
+        ${isWoodyLike || twList.length || ovtList.length || dsdTrees?.cnt || ceddTrees?.cnt ? `
         <div class="hk-tree-live-box">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
             <div style="font-size:0.82rem; color:var(--ink-2);">
@@ -2665,7 +2704,7 @@ function renderHkTreeLocationsCard(spId, detail, regKey) {
             <button type="button" id="btn-query-hk-live-trees" class="btn btn-sm btn-primary">📍 聯網查全港實地種植分佈</button>
           </div>
           <div id="hk-live-tree-result" hidden style="margin-top:9px; padding-top:9px; border-top:1px solid var(--border);"></div>
-        </div>
+        </div>` : ''}
       </div>
     </section>
   `;
