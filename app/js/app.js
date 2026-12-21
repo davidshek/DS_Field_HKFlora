@@ -142,10 +142,11 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.15.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.16.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
+        • 🇹🇼 台灣《蕨類圖鑑》第 1–2 冊（郭城孟）：收錄 ${vs.twFernsTotal || 0} 種（港台共有 ${vs.twFernsMatchedHk || 0} 種 ＋ 台灣增補 ${vs.twFernsNew || 0} 種 · ${vs.twFernsFamilies || 0} 科導覽 · ${vs.twFernsDrawings || 0} 幅黑白手繪葉形／孢子囊圖）<br/>
         • 🌳 香港觀賞樹木彙編 (第 1–3 冊清晰頁)：${vs.hkTreesFamilies || 0} 科簡介 · ${vs.hkTreesGenera || 0} 屬簡介 · ${vs.hkTreesSpecies || 0} 種觀賞樹木詳情（含 ${vs.hkTreesNewSpecies || 0} 種新增栽培樹種）<br/>
         • 🪵 香港樹木彙編 (市政局杜羅華經典版)：${vs.hkOmnibusTrees || 0} 種香港喬木（${vs.hkOmnibusBark || 0} 種附專屬樹皮描述 ＋ ${vs.hkOmnibusNewSpecies || 0} 種補建栽培喬木）<br/>
         • 🏛️ 香港經典英文植物誌 (1861 · 1912 · 1978)：Bentham 1861 (${vs.bentham1861Species || 0} 種) · Dunn &amp; Tutcher 1912 (${vs.kwangtung1912Species || 0} 種) · Edie Ferns 1978 (${vs.edieFernsSpecies || 0} 種蕨類)<br/>

@@ -219,6 +219,7 @@ def main() -> None:
             "Ferns of Hong Kong", "Flora Hongkongensis", "Flora of Kwangtung",
             '"hkOmnibus"', "S_OMNI_", "杜羅華", "vault_hk_classics.json",
             "The Families and Genera of Vascular Plants", "vault_kubitzki.json", '"hkClassicsIndex"',
+            "S_TWF_", '"twFern"', "郭城孟", "蕨類圖鑑", "vault_tw_ferns.json", "vault_tw_fern_drawings.json",
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -281,7 +282,7 @@ def main() -> None:
     assert "_Botany" not in bot_all_txt, "Prepress _Botany slug leaked into vault_botany.enc!"
     assert v_bot["glossary"][0]["t"].lower() == "abscisic acid", f"Unexpected first Botany glossary term: {v_bot['glossary'][0]}"
     bot_books = {p.get("bookId") for p in v_bot["parts"]}
-    assert {"capon", "edie1978", "bentham1861", "omnibus"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
+    assert {"capon", "edie1978", "bentham1861", "omnibus", "twferns"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
     print(
         f"PASS: vault_botany.enc decrypted & verified! "
         f"({len(bot_books)} books, {b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
@@ -379,6 +380,31 @@ def main() -> None:
     print(
         f"PASS: vault_hk_habitat.enc decrypted & verified! "
         f"({len(hab_classes)} habitat classes, {len(hab_polys):,} simplified polygons)"
+    )
+
+    # Verify v3.16.0 Guo Cheng-Meng 《台灣蕨類圖鑑 1–2 冊》 Vaults (vault_tw_ferns.enc + vault_tw_fern_drawings.enc)
+    v_twf = decrypt_vault_to_json(DATA_DIR / "vault_tw_ferns.enc", pw)
+    twf_st = v_twf.get("stats", {})
+    assert twf_st.get("totalSpecies", 0) >= 560, f"Low Taiwan Fern total species count: {twf_st}"
+    assert twf_st.get("vol1Species", 0) >= 290, f"Low Taiwan Fern Vol.1 species count: {twf_st}"
+    assert twf_st.get("vol2Species", 0) >= 260, f"Low Taiwan Fern Vol.2 species count: {twf_st}"
+    assert twf_st.get("matchedExisting", 0) >= 115, f"Low HK overlapping fern match count: {twf_st}"
+    assert twf_st.get("newTaiwanSpecies", 0) >= 430, f"Low Taiwan-only fern count: {twf_st}"
+    assert twf_st.get("familyGuides", 0) >= 30, f"Low Taiwan Fern family guides count: {twf_st}"
+    assert len(v_twf.get("newSpeciesIndex", [])) == len(v_twf.get("newSpeciesDetail", {})), "newSpeciesIndex/Detail mismatch!"
+    twf_blob = json.dumps(v_twf, ensure_ascii=False)
+    assert "\ufffd" not in twf_blob and not any(0xE000 <= ord(c) <= 0xF8FF for c in twf_blob), "Garbled text in vault_tw_ferns.enc!"
+
+    v_twd = decrypt_vault_to_json(DATA_DIR / "vault_tw_fern_drawings.enc", pw)
+    twd_map = v_twd.get("drawings", {})
+    assert len(twd_map) >= 540, f"Low Taiwan Fern line drawings count: {len(twd_map)}"
+    sample_d = next(iter(twd_map.values()))
+    assert sample_d.startswith("data:image/png;base64,"), "Drawing must be base64 PNG data URL!"
+    print(
+        f"PASS: vault_tw_ferns.enc + vault_tw_fern_drawings.enc decrypted & verified! "
+        f"({twf_st['totalSpecies']} spp. [V1={twf_st['vol1Species']}, V2={twf_st['vol2Species']}] | "
+        f"HK matched={twf_st['matchedExisting']}, TW new={twf_st['newTaiwanSpecies']}, "
+        f"{twf_st['familyGuides']} family guides, {len(twd_map)} B&W line drawings, RedList={twf_st['redListCount']}, 0 garbled)"
     )
 
     # Verify v3.8.0 Mabberley's Plant-Book (4th ed.) Vault (vault_mabberley.enc)

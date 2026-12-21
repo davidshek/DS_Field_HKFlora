@@ -73,6 +73,8 @@ export const state = {
   vaultKfbg: null,
   vaultHkTrees: null,
   vaultCnFlora: null,
+  vaultTwFerns: null,
+  twFernDrawings: null,
   vaultStats: null,
   speciesChunks: new Map(),
 
@@ -126,6 +128,7 @@ export function taxonDisplayZh(item) {
   if (!item) return '';
   if (item.zhHK) return item.zhHK;
   if (item.zhSZ) return fmtZh(item.zhSZ);
+  if (item.zhTW) return item.zhTW;
   return '';
 }
 
@@ -1165,6 +1168,44 @@ export async function loadAndApplyKfbgVault() {
     applyCls(clsIdx.edie, 'cls1978');
   }
 
+  // 5E. Decrypt & merge Guo Cheng-Meng 《台灣蕨類圖鑑 1–2 冊》 (vault_tw_ferns.enc, v3.16.0)
+  if (!state.vaultTwFerns) {
+    try {
+      const twf = await decryptVaultAsset('./data/vault_tw_ferns.enc');
+      if (twf) {
+        state.vaultTwFerns = twf;
+        for (const [sid, card] of Object.entries(twf.speciesOverlay || {})) {
+          const sp = state.spById.get(sid);
+          if (sp && card) {
+            sp.hasTwFern = 1;
+            sp.twVol = card.vol || 1;
+            if (card.redList) sp.twRedList = card.redList;
+            if (!sp.zhTW && card.zhTW) sp.zhTW = card.zhTW;
+            const ecoTxt = Object.values(card.eco || {}).join(' ');
+            const extraQ = `${card.zhTW || ''} ${card.group || ''} ${ecoTxt}`;
+            if (extraQ.trim()) sp._q = `${sp._q} ${normalizeSearch(extraQ)}`;
+          }
+        }
+        for (const sRaw of twf.newSpeciesIndex || []) {
+          if (state.spById.has(sRaw.id)) continue;
+          const card = twf.newSpeciesDetail?.[sRaw.id]?.twFern;
+          const ecoTxt = Object.values(card?.eco || {}).join(' ');
+          const sObj = {
+            ...sRaw,
+            _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhTW || ''} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${card?.group || ''} ${ecoTxt}`),
+            _trSet: new Set(sRaw.tr || []),
+          };
+          state.species.push(sObj);
+          state.spById.set(sObj.id, sObj);
+          if (sObj.gid && state.generaDetail?.[sObj.gid]) {
+            const gList = state.generaDetail[sObj.gid].species || [];
+            if (!gList.includes(sObj.id)) gList.push(sObj.id);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   // 6. Overlay already-loaded lazy caches if user unlocked mid-session
   if (state.familiesDetail && kfbg.familiesDetail) {
     Object.assign(state.familiesDetail, kfbg.familiesDetail);
@@ -1226,6 +1267,7 @@ export async function getGenusDetail(id) {
       state.vaultHkTrees?.hkPoison?.newSpeciesIndex,
       state.vaultHkTrees?.hkHerbs?.newSpeciesIndex,
       state.vaultHkTrees?.hkOmnibus?.newSpeciesIndex,
+      state.vaultTwFerns?.newSpeciesIndex,
     ]) {
       for (const sRaw of extraList || []) {
         if (sRaw.gid && state.generaDetail[sRaw.gid]) {
@@ -1294,6 +1336,38 @@ export function getHkTreeOmnibus(spId) {
   if (!isVaultUnlocked() || !state.vaultHkTrees?.hkOmnibus) return null;
   const hko = state.vaultHkTrees.hkOmnibus;
   return hko.speciesOverlay?.[spId] || hko.newSpeciesDetail?.[spId]?.hkOmnibus || null;
+}
+
+/** v3.16.0: Guo Cheng-Meng 《台灣蕨類圖鑑 1–2 冊》 species or family overview */
+export function getTwFernInfo(rank, id) {
+  if (!isVaultUnlocked() || !state.vaultTwFerns || !id) return null;
+  if (rank === 'family') return state.vaultTwFerns.familyGuides?.[id] || null;
+  if (rank === 'species') {
+    return state.vaultTwFerns.speciesOverlay?.[id] || state.vaultTwFerns.newSpeciesDetail?.[id]?.twFern || null;
+  }
+  return null;
+}
+
+let _twDrawingsPromise = null;
+
+/** v3.16.0: Lazy-decrypt crisp B&W botanical frond + sori line drawing (vault_tw_fern_drawings.enc) */
+export async function getTwFernDrawing(drawKey) {
+  if (!isVaultUnlocked() || !drawKey) return '';
+  if (!state.twFernDrawings) {
+    if (!_twDrawingsPromise) {
+      _twDrawingsPromise = decryptVaultAsset('./data/vault_tw_fern_drawings.enc')
+        .then((raw) => {
+          state.twFernDrawings = raw?.drawings || {};
+          return state.twFernDrawings;
+        })
+        .catch(() => ({}))
+        .finally(() => {
+          _twDrawingsPromise = null;
+        });
+    }
+    await _twDrawingsPromise;
+  }
+  return state.twFernDrawings?.[drawKey] || '';
 }
 
 /**
@@ -2383,6 +2457,8 @@ export async function getSpeciesDetail(id) {
     det = state.vaultHkTrees.hkHerbs.newSpeciesDetail[id];
   } else if (state.vaultHkTrees?.hkOmnibus?.newSpeciesDetail?.[id]) {
     det = state.vaultHkTrees.hkOmnibus.newSpeciesDetail[id];
+  } else if (state.vaultTwFerns?.newSpeciesDetail?.[id]) {
+    det = state.vaultTwFerns.newSpeciesDetail[id];
   } else if (state.vaultKfbg?.speciesDetail?.[id]) {
     det = state.vaultKfbg.speciesDetail[id];
   } else {
@@ -2398,9 +2474,16 @@ export async function getSpeciesDetail(id) {
   if (!det) return null;
   const fMeta = state.vaultKfbg?.fernMetaById?.[id];
   const hkTree = state.vaultHkTrees?.speciesOverlay?.[id] || det.hkTree || null;
+  const twFern = state.vaultTwFerns?.speciesOverlay?.[id] || det.twFern || null;
   const barkSum = getSpeciesBarkSummary(det);
-  if (fMeta || hkTree || barkSum) {
-    const merged = { ...det, ...(fMeta || {}), ...(hkTree ? { hkTree } : {}) };
+  if (fMeta || hkTree || twFern || barkSum) {
+    const merged = {
+      ...det,
+      ...(fMeta || {}),
+      ...(hkTree ? { hkTree } : {}),
+      ...(twFern ? { twFern } : {}),
+    };
+    if (!merged.zhTW && twFern?.zhTW) merged.zhTW = twFern.zhTW;
     if (barkSum) {
       merged.quickId = { ...(det.quickId || {}), bark: [barkSum] };
     }

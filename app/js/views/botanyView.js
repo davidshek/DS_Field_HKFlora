@@ -310,7 +310,7 @@ function renderCourseOverview(root, course) {
     <div class="page-hero">
       <div>
         <h1>🌱 植物課堂 · <em>Botany for Gardeners</em> &amp; 香港植物專題</h1>
-        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》完整英文課程、<strong>Edie (1978) 蕨類生物學導論</strong>、<strong>Bentham (1861) 香港植物採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮辨識專題</strong>（共 <strong>${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
+        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》完整英文課程、<strong>Edie (1978) 蕨類生物學導論</strong>、<strong>Bentham (1861) 香港植物採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮辨識專題</strong>、<strong>🇹🇼 郭城孟《台灣蕨類圖鑑 1–2 冊》導論與名詞解釋</strong>（共 <strong>${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
       </div>
       ${renderSubTabs('chapters', totalSec, glossCount)}
     </div>

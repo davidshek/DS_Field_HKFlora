@@ -38,6 +38,8 @@ import {
   getTaxonNote,
   getTaxonTags,
   getTreeWalkPanelsForSpecies,
+  getTwFernDrawing,
+  getTwFernInfo,
   isBookmarked,
   isInCompare,
   isKnown,
@@ -256,6 +258,9 @@ export async function renderDetailView(root, rank, id, params) {
     : renderSpeciesQuickIdCard(detail, photoRec, regKey);
   const vaultOpen = isVaultUnlocked();
   const isCnOnly = detail.src === 'cn';
+  const isTwFernOnly = detail.src === 'twfern';
+  const twFernInfo = (vaultOpen && (rank === 'species' || rank === 'family')) ? (detail.twFern || getTwFernInfo(rank, id)) : null;
+  const twFernHtml = twFernInfo ? renderTwFernCard(rank, twFernInfo, detail, regKey) : '';
   const hkTreeInfo = vaultOpen ? (detail.hkTree || getHkTreeGuide(rank, id)) : null;
   const hkTreeHtml = hkTreeInfo ? renderHkTreeCard(rank, hkTreeInfo, regKey) : '';
   const hkOmnibusInfo = (vaultOpen && rank === 'species') ? (detail.hkOmnibus || getHkTreeOmnibus(id)) : null;
@@ -326,7 +331,9 @@ export async function renderDetailView(root, rank, id, params) {
       ${renderApgSystemBox(rank, detail, fam)}
 
       <div class="detail-meta-strip">
-        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : (detail.src === 'hktree' || detail.src === 'hkomni') ? 'badge-native' : detail.src === 'poison' ? 'badge-poison' : detail.src === 'hkherb' ? 'badge-herb' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.src === 'hkomni' ? '🪵 香港樹木彙編（市政局）' : detail.src === 'poison' ? '☠️ 醫管局毒理圖鑑' : detail.src === 'hkherb' ? '🌿 香港中草藥' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        <span class="badge ${detail.src === 'both' ? 'badge-both' : isKfbg ? 'badge-fern' : detail.src === 'twfern' ? 'badge-twfern' : (detail.src === 'hktree' || detail.src === 'hkomni') ? 'badge-native' : detail.src === 'poison' ? 'badge-poison' : detail.src === 'hkherb' ? 'badge-herb' : isCnOnly ? 'badge-sz' : 'badge-hk'}">${detail.src === 'both' ? '中英雙語對照' : isKfbg ? '🌿 香港蕨類誌 (KFBG 2003)' : detail.src === 'twfern' ? '🇹🇼 台灣蕨類圖鑑（郭城孟）' : detail.src === 'hktree' ? '🌳 香港觀賞樹木彙編' : detail.src === 'hkomni' ? '🪵 香港樹木彙編（市政局）' : detail.src === 'poison' ? '☠️ 醫管局毒理圖鑑' : detail.src === 'hkherb' ? '🌿 香港中草藥' : isCnOnly ? '🇨🇳 中國維管植物科屬（非香港分佈）' : detail.isHK ? '僅香港植物誌' : '僅深圳植物誌'}</span>
+        ${vaultOpen && twFernInfo && rank === 'species' && !isTwFernOnly ? `<span class="badge badge-twfern">🇹🇼 台灣蕨類圖鑑（第 ${esc(twFernInfo.vol)} 冊）</span>` : ''}
+        ${vaultOpen && twFernInfo?.redList ? `<span class="badge badge-redlist" title="台灣維管束植物紅皮書評估等級">🔴 台灣紅皮書 ${esc(twFernInfo.redList)}</span>` : ''}
         ${vaultOpen && hkPoisonInfo?.entry?.isFungus ? `<span class="badge badge-poison">🍄 附錄：本地毒菇</span>` : (vaultOpen && hkPoisonInfo ? `<span class="badge badge-poison">☠️ 香港有毒植物</span>` : '')}
         ${vaultOpen && hkHerbInfo ? `<span class="badge badge-herb">🌿 香港中草藥（${esc(Array.from(new Set(hkHerbInfo.entries.map((x) => `第${x.vol}冊`))).join('、'))}）</span>` : ''}
         ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
@@ -359,6 +366,7 @@ export async function renderDetailView(root, rank, id, params) {
     </div>
 
     ${guideHtml}
+    ${twFernHtml}
     ${hkPoisonHtml}
     ${hkHerbHtml}
     ${hkTreeHtml}
@@ -374,7 +382,7 @@ export async function renderDetailView(root, rank, id, params) {
     ${photoHtml}
 
     <!-- Reading & Comparison Toolbar -->
-    ${(!isCnOnly || fohkFull || foszFull) ? `
+    ${((!isCnOnly && !isTwFernOnly) || fohkFull || foszFull) ? `
     <div class="reading-toolbar">
       <div class="segmented" id="mode-seg">
         <button type="button" data-cmode="organ" class="${prefs.compareMode === 'organ' ? 'active' : ''}">器官對齊對照</button>
@@ -552,6 +560,24 @@ export async function renderDetailView(root, rank, id, params) {
         const w = extractWordAtEvent(ev);
         if (w) openDictModal(w, { mode: 'en' });
       });
+    });
+  }
+
+  // v3.16.0: Lazy-decrypt & display crisp B&W botanical frond/sori line drawing for Taiwan Fern Guides
+  const twDrawSlot = root.querySelector('#twfern-drawing-slot');
+  if (twDrawSlot && twDrawSlot.dataset.drawKey) {
+    const dKey = twDrawSlot.dataset.drawKey;
+    const dCap = twDrawSlot.dataset.drawCap || '台灣《蕨類圖鑑》葉形與孢子囊手繪圖';
+    getTwFernDrawing(dKey).then((src) => {
+      if (!twDrawSlot.isConnected) return;
+      if (!src) {
+        twDrawSlot.remove();
+        return;
+      }
+      twDrawSlot.innerHTML = `
+        <img src="${src}" alt="${esc(dCap)}" class="twfern-drawing-img" />
+        <div class="twfern-drawing-cap">✏️ 黑白葉形／孢子囊手繪圖（點擊放大）</div>`;
+      twDrawSlot.querySelector('img')?.addEventListener('click', () => openLightbox(src, dCap));
     });
   }
 
@@ -2705,6 +2731,109 @@ function renderHkTreeLocationsCard(spId, detail, regKey) {
           </div>
           <div id="hk-live-tree-result" hidden style="margin-top:9px; padding-top:9px; border-top:1px solid var(--border);"></div>
         </div>` : ''}
+      </div>
+    </section>
+  `;
+}
+
+// ---------------- v3.16.0: Taiwan Fern Guides (Guo Cheng-Meng Vol. 1 & 2) Card ----------------
+const TW_REDLIST_LABEL = {
+  CR: '嚴重瀕臨滅絕 (CR)',
+  EN: '瀕危 (EN)',
+  VU: '易危 (VU)',
+  NT: '接近受脅 (NT)',
+  RE: '區域滅絕 (RE)',
+  DD: '資料缺乏 (DD)',
+};
+
+const TW_ECO_FIELDS = [
+  ['alt', '🏔️ 海拔'],
+  ['zone', '🌦️ 生態帶'],
+  ['terrain', '⛰️ 地形'],
+  ['habitat', '🪵 棲息地'],
+  ['habit', '🌿 習性'],
+  ['freq', '📊 頻度'],
+];
+
+function renderTwFernCard(rank, info, detail, regKey) {
+  if (!info) return '';
+  const cKey = regKey('sec_twfern');
+  const collapsed = isSectionCollapsed(cKey);
+  const volLabel = info.vol === 2 ? '第 2 冊・進階珍稀篇' : '第 1 冊・基礎常見篇';
+
+  if (rank === 'family') {
+    return `
+      <section class="card twfern-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+        <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+          style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <h3 style="margin:0; font-size:1.02rem; color:#0F766E;">🇹🇼 台灣《蕨類圖鑑》科總論（郭城孟）</h3>
+            <span class="badge badge-twfern">${esc(volLabel)} · p.${esc(info.page)}</span>
+          </div>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+        <div class="collapsible-body" style="margin-top:10px;">
+          <div class="twfern-sec-row">${esc(info.desc || '')}</div>
+          <div style="margin-top:7px; font-size:0.75rem; color:var(--ink-3);">
+            出處：郭城孟《蕨類圖鑑：台灣三百多種蕨類生態圖鑑》／《蕨類圖鑑2：進階珍稀篇》（遠流出版）
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  const eco = info.eco || {};
+  const ecoItems = TW_ECO_FIELDS.filter(([k]) => eco[k]);
+  const hasDraw = !!info.drawKey;
+  const drawCap = `${info.zhTW || detail.sci} (${info.sci || detail.sci}) — 郭城孟《蕨類圖鑑》第 ${info.vol} 冊 p.${info.page}`;
+  const rlText = info.redList ? (TW_REDLIST_LABEL[info.redList] || info.redList) : '';
+
+  return `
+    <section class="card twfern-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" data-sec-key="${cKey}">
+      <div class="collapsible-head" data-toggle-sec="${cKey}" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:#0F766E;">🇹🇼 台灣《蕨類圖鑑》（郭城孟 1–2 冊）</h3>
+          <span class="badge badge-twfern">${esc(volLabel)} · p.${esc(info.page)}</span>
+          ${info.group ? `<span class="badge badge-sz">${esc(info.group)}</span>` : ''}
+          ${rlText ? `<span class="badge badge-redlist">🔴 台灣紅皮書：${esc(rlText)}</span>` : ''}
+          ${detail.isHK ? `<span class="badge badge-native">🇭🇰×🇹🇼 港台共有</span>` : `<span class="badge badge-exotic">🇹🇼 台灣蕨類專載</span>`}
+        </div>
+        <div class="pill-bar" style="gap:6px; margin-left:auto;">
+          <a href="#/browse?twfern=1" class="btn btn-sm btn-soft" data-no-toggle>🇹🇼 瀏覽全部台灣蕨類</a>
+          ${renderCollapseChevron(collapsed)}
+        </div>
+      </div>
+
+      <div class="collapsible-body" style="margin-top:11px;">
+        ${(ecoItems.length || hasDraw) ? `
+          <div class="twfern-top-grid ${hasDraw ? '' : 'no-drawing'}">
+            ${ecoItems.length ? `
+              <div class="twfern-eco-grid">
+                ${ecoItems.map(([k, lbl]) => `
+                  <div class="twfern-eco-item">
+                    <span class="twfern-eco-lbl">${lbl}</span>
+                    <span>${esc(eco[k])}</span>
+                  </div>`).join('')}
+              </div>` : '<div></div>'}
+            ${hasDraw ? `
+              <div class="twfern-drawing-box" id="twfern-drawing-slot" data-draw-key="${esc(info.drawKey)}" data-draw-cap="${esc(drawCap)}">
+                <div style="padding:18px 8px; font-size:0.78rem; color:#6B7280;">⏳ 載入黑白葉形／孢子囊手繪圖…</div>
+              </div>` : ''}
+          </div>` : ''}
+
+        <div class="twfern-body-grid">
+          ${info.features ? `<div class="twfern-sec-row"><span class="twfern-sec-lbl">● 特徵：</span>${esc(info.features)}</div>` : ''}
+          ${info.habit ? `<div class="twfern-sec-row"><span class="twfern-sec-lbl">● 習性：</span>${esc(info.habit)}</div>` : ''}
+          ${info.dist ? `<div class="twfern-sec-row"><span class="twfern-sec-lbl">● 分布：</span>${esc(info.dist)}</div>` : ''}
+          ${info.note ? `<div class="twfern-note-box"><strong style="color:#0F766E;">【附註・相似種對比】</strong><br/>${esc(info.note)}</div>` : ''}
+          ${info.captions ? `<div style="font-size:0.79rem; color:var(--ink-3); padding:2px 4px;">📷 原書圖說：${esc(info.captions)}</div>` : ''}
+        </div>
+
+        <div style="margin-top:9px; font-size:0.75rem; color:var(--ink-3); display:flex; justify-content:space-between; flex-wrap:wrap; gap:6px;">
+          <span>原書名稱：<strong>${esc(info.zhTW || '')}</strong> · <em>${esc(info.sci || '')}</em>${info.famZh ? `（${esc(info.famZh)} ${esc(info.famSci || '')}）` : ''}</span>
+          <span>出處：郭城孟《蕨類圖鑑 1–2 冊》（遠流出版）</span>
+        </div>
       </div>
     </section>
   `;

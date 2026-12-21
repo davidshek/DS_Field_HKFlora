@@ -3249,3 +3249,126 @@ body.has-map-fullscreen {
   font-size: 0.71rem;
   color: var(--ink-3);
 }
+
+/* ---------------- v3.16.0: Taiwan Fern Guides (Guo Cheng-Meng Vol.1 & Vol.2) ---------------- */
+.badge-twfern {
+  background: #CCFBF1;
+  color: #0F766E;
+  border: 1px solid #5EEAD4;
+  font-weight: 700;
+}
+[data-theme="dark"] .badge-twfern {
+  background: rgba(15, 118, 110, 0.28);
+  color: #5EEAD4;
+  border-color: rgba(94, 234, 212, 0.42);
+}
+.badge-redlist {
+  background: #FEF2F2;
+  color: #B91C1C;
+  border: 1px solid #FCA5A5;
+  font-weight: 800;
+}
+[data-theme="dark"] .badge-redlist {
+  background: rgba(185, 28, 28, 0.28);
+  color: #FCA5A5;
+  border-color: rgba(248, 113, 113, 0.45);
+}
+.twfern-card {
+  margin-bottom: 14px;
+  border-left: 4px solid #0F766E;
+}
+.twfern-top-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 280px);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.twfern-top-grid.no-drawing {
+  grid-template-columns: 1fr;
+}
+.twfern-eco-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 7px;
+}
+.twfern-eco-item {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.twfern-eco-lbl {
+  display: block;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #0F766E;
+  margin-bottom: 2px;
+}
+[data-theme="dark"] .twfern-eco-lbl {
+  color: #5EEAD4;
+}
+.twfern-drawing-box {
+  background: #FFFDF9;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+.twfern-drawing-img {
+  width: 100%;
+  max-height: 150px;
+  object-fit: contain;
+  display: block;
+  margin: 0 auto;
+  cursor: zoom-in;
+}
+.twfern-drawing-cap {
+  margin-top: 5px;
+  font-size: 0.72rem;
+  color: #4B5563;
+}
+.twfern-body-grid {
+  display: grid;
+  gap: 8px;
+}
+.twfern-sec-row {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-size: 0.9rem;
+  line-height: 1.68;
+  color: var(--ink);
+}
+.twfern-sec-lbl {
+  font-weight: 800;
+  color: #0F766E;
+  margin-right: 4px;
+}
+[data-theme="dark"] .twfern-sec-lbl {
+  color: #5EEAD4;
+}
+.twfern-note-box {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 118, 110, 0.08);
+  border: 1px solid rgba(15, 118, 110, 0.28);
+  border-left: 4px solid #0F766E;
+  font-size: 0.88rem;
+  line-height: 1.66;
+  color: var(--ink);
+}
+[data-theme="dark"] .twfern-note-box {
+  background: rgba(94, 234, 212, 0.1);
+  border-color: rgba(94, 234, 212, 0.32);
+  border-left-color: #5EEAD4;
+}
+@media (max-width: 680px) {
+  .twfern-top-grid {
+    grid-template-columns: 1fr;
+  }
+}
