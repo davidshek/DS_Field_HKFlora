@@ -9,6 +9,7 @@
 import {
   esc,
   getBotanyCourse,
+  getBotanyFernsImage,
   getHkNaturalist,
   isBotanyRead,
   saveLocal,
@@ -19,6 +20,7 @@ import {
 } from '../store.js';
 import { taxonUrl } from '../router.js';
 import { openDictModal } from '../dictModal.js';
+import { openLightbox } from './notebookView.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 
@@ -310,7 +312,7 @@ function renderCourseOverview(root, course) {
     <div class="page-hero">
       <div>
         <h1>🌱 植物課堂 · <em>Botany for Gardeners</em> &amp; 香港植物專題</h1>
-        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》完整英文課程、<strong>Edie (1978) 蕨類生物學導論</strong>、<strong>Bentham (1861) 香港植物採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮辨識專題</strong>、<strong>🇹🇼 郭城孟《台灣蕨類圖鑑 1–2 冊》導論與名詞解釋</strong>（共 <strong>${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
+        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》、<strong><em>Ferns: Lessons in Survival</em> (2025 圖解蕨類演化)</strong>、<strong>Edie (1978) 蕨類導論</strong>、<strong>Bentham (1861) 香港採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮專題</strong>、<strong>🇹🇼 郭城孟《台灣蕨類圖鑑 1–2 冊》導論與名詞解釋</strong>（共 <strong>${books.length} 本教材 · ${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
       </div>
       ${renderSubTabs('chapters', totalSec, glossCount)}
     </div>
@@ -413,6 +415,75 @@ function renderSectionReader(root, course, sec) {
   const nextSec = sec._nextId ? course._secById.get(sec._nextId) : null;
   const paras = String(sec.d || '').split('\n').map((p) => p.trim()).filter(Boolean);
   const tapDict = !!state.prefs.tapDict;
+  const wcDisplay = sec.wc || sec.w || 0;
+
+  const renderRichBlock = (line) => {
+    if (line.startsWith('[[QUOTE:') && line.endsWith(']]')) {
+      const inner = line.slice(8, -2);
+      const sep = inner.indexOf('|');
+      const qt = sep >= 0 ? inner.slice(0, sep).trim() : inner.trim();
+      const attr = sep >= 0 ? inner.slice(sep + 1).trim() : '';
+      return `
+        <blockquote class="botany-epigraph">
+          ${qt ? `<p class="botany-epigraph-text">${esc(qt)}</p>` : ''}
+          ${attr ? `<footer class="botany-epigraph-attr">— ${esc(attr)}</footer>` : ''}
+        </blockquote>`;
+    }
+    if (line.startsWith('[[SPOTLIGHT:') && line.endsWith(']]')) {
+      const parts = line.slice(12, -2).split('|');
+      const sci = (parts[0] || '').trim();
+      const common = (parts[1] || '').trim();
+      const body = parts.slice(2).join('|').trim();
+      return `
+        <aside class="botany-spotlight">
+          <div class="botany-spotlight-head">
+            <span class="badge badge-fern">🌿 物種特寫 Species Spotlight</span>
+            ${sci ? `<strong class="sci-name">${esc(sci)}</strong>` : ''}
+            ${common ? `<span style="color:var(--ink-2); font-size:0.88rem;">· ${esc(common)}</span>` : ''}
+          </div>
+          ${body ? `<p style="margin:6px 0 0;">${esc(body)}</p>` : ''}
+        </aside>`;
+    }
+    if (line.startsWith('[[SUBHEAD:') && line.endsWith(']]')) {
+      return `<h3 class="botany-subhead">${esc(line.slice(10, -2).trim())}</h3>`;
+    }
+    if (line.startsWith('[[CAPTION:') && line.endsWith(']]')) {
+      return `<p class="botany-caption">${esc(line.slice(10, -2).trim())}</p>`;
+    }
+    if (line.startsWith('[[IMG:') && line.endsWith(']]')) {
+      const inner = line.slice(6, -2);
+      const sep = inner.indexOf('|');
+      const imgKey = (sep >= 0 ? inner.slice(0, sep) : inner).trim();
+      const cap = (sep >= 0 ? inner.slice(sep + 1) : '').trim();
+      return `
+        <figure class="botany-figure-box" data-bf-img="${esc(imgKey)}" data-bf-cap="${esc(cap)}">
+          <div class="botany-figure-loading">⏳ 正在載入書中植物圖版／構造圖解…</div>
+          ${cap ? `<figcaption class="botany-figure-cap">${esc(cap)}</figcaption>` : ''}
+        </figure>`;
+    }
+    return `<p>${esc(line)}</p>`;
+  };
+
+  const linkedTaxaHtml = (sec.taxa && sec.taxa.length) ? `
+    <section class="botany-taxa-strip" aria-label="本節提及的本 App 蕨類科屬種">
+      <div class="botany-taxa-head">
+        <strong>🔗 本節提及的本 App 蕨類科屬種（${sec.taxa.length}）</strong>
+        <span style="font-size:0.75rem; color:var(--ink-3);">點擊直達圖鑑雙語詳情頁</span>
+      </div>
+      <div class="pill-bar" style="gap:6px; margin-top:7px;">
+        ${sec.taxa.map((t) => {
+          const rkLbl = t.r === 'family' ? '科' : (t.r === 'genus' ? '屬' : '種');
+          const liveItem = t.r === 'species' ? state.spById.get(t.id) : (t.r === 'genus' ? state.genById.get(t.id) : state.famById.get(t.id));
+          const zh = (liveItem ? taxonDisplayZh(liveItem) : '') || t.zh || '';
+          return `
+            <a href="${taxonUrl(t.r, t.id)}" class="river-flora-chip" title="前往 ${esc(zh || t.sci)} 詳情頁">
+              <span style="opacity:0.72; font-size:0.7rem;">${rkLbl}</span>
+              <strong>${esc(zh || t.sci)}</strong>
+              <em>${esc(t.sci)}</em>
+            </a>`;
+        }).join('')}
+      </div>
+    </section>` : '';
 
   root.innerHTML = `
     ${renderMobileLearnSwitch()}
@@ -436,18 +507,20 @@ function renderSectionReader(root, course, sec) {
         <h1 class="botany-reader-title">${esc(sec.t)}</h1>
         <div class="pill-bar" style="gap:6px; margin-top:6px;">
           <span class="badge badge-sz">Book p.${sec.p}</span>
-          <span class="badge badge-hk">~${sec.min} min read (${sec.wc} words)</span>
+          <span class="badge badge-hk">~${sec.min} min read${wcDisplay ? ` (${wcDisplay} words)` : ''}</span>
           <span class="badge badge-both">Section ${sec._idx + 1} / ${flat.length}</span>
           ${read ? `<span class="badge badge-native">✅ 已讀</span>` : ''}
         </div>
         <div style="font-size:0.77rem; color:var(--ink-3); margin-top:7px;">
-          💡 閱讀貼士：遇見不懂的英文植物術語，直接<strong>雙擊該英文字</strong>（或開啟上方「📖 點詞查字典」單點）即可即時彈出離線權威詞典解釋！
+          💡 閱讀貼士：遇見不懂的英文或中文植物術語，直接<strong>反白選字</strong>、<strong>雙擊英文字</strong>，或開啟上方「📖 點詞查字典」即可即時彈出離線權威詞典解釋！
         </div>
       </header>
 
       <div class="botany-prose ${tapDict ? 'tap-dict-active' : ''}" id="botany-prose-box">
-        ${paras.map((p) => `<p>${esc(p)}</p>`).join('')}
+        ${paras.map(renderRichBlock).join('')}
       </div>
+
+      ${linkedTaxaHtml}
 
       <footer class="botany-reader-foot">
         <div style="font-size:0.76rem; color:var(--ink-3); margin-bottom:12px;">
@@ -477,7 +550,8 @@ function renderSectionReader(root, course, sec) {
   root.querySelector('#btn-botany-tapdict')?.addEventListener('click', () => {
     state.prefs.tapDict = !state.prefs.tapDict;
     saveLocal();
-    showToast(state.prefs.tapDict ? '📖 已開啟單點查詞：點按任何英文字即查植物詞典！' : '已關閉單點查詞（仍可雙擊查詞）', 2000);
+    window.dispatchEvent(new CustomEvent('flora:tapdict-changed'));
+    showToast(state.prefs.tapDict ? '📖 已開啟全站單點查詞：點按任何中英文植物詞即查字典！' : '已關閉單點查詞（仍可隨時反白選字或雙擊查詞）', 2000);
     renderSectionReader(root, course, sec);
   });
 
@@ -507,6 +581,31 @@ function renderSectionReader(root, course, sec) {
   });
 
   bindProseDictLookup(root.querySelector('#botany-prose-box'), tapDict);
+
+  // Lazy-decrypt & display compressed botanical plates/diagrams inside Book #6 (Ferns: Lessons in Survival)
+  const figEls = Array.from(root.querySelectorAll('figure[data-bf-img]'));
+  if (figEls.length) {
+    for (const fig of figEls) {
+      const key = fig.dataset.bfImg;
+      const cap = fig.dataset.bfCap || sec.t;
+      getBotanyFernsImage(key).then((src) => {
+        if (!fig.isConnected) return;
+        const loadEl = fig.querySelector('.botany-figure-loading');
+        if (!src) {
+          if (loadEl) loadEl.remove();
+          return;
+        }
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = cap;
+        img.className = 'botany-figure-img';
+        img.loading = 'lazy';
+        img.addEventListener('click', () => openLightbox(src, cap));
+        if (loadEl) loadEl.replaceWith(img);
+        else fig.prepend(img);
+      });
+    }
+  }
 }
 
 function bindProseDictLookup(proseBox, tapDict) {

@@ -72,6 +72,10 @@ export const LIVE_TREE_SOURCES = {
 const _speciesQueryCache = new Map();
 const _viewportCache = new Map();
 
+function isValidHkCoord(lat, lng) {
+  return Number.isFinite(lat) && Number.isFinite(lng) && lat >= 22.10 && lat <= 22.58 && lng >= 113.80 && lng <= 114.48;
+}
+
 async function fetchJsonWithTimeout(url, timeoutMs = 14000) {
   const ctrl = new AbortController();
   const tid = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -234,16 +238,19 @@ export async function querySpeciesInHkTreeApis(sciShort, zhName, hydSpecDomain) 
       return { key: src.key, label: src.label, dept: src.dept, icon: src.icon, color: src.color, count: 0, places: [], points: [] };
     }
 
-    // Fetch up to 240 points with geometry for map display & top-location grouping
+    // Fetch up to 500 points with geometry for map display & top-location grouping (CSDI maxRecordCount=3000)
     const outFlds = src.key === 'live_hyd_trees'
       ? 'TREE_ID,ROAD_NAME,SPEC_TYPE,DBH,HEIGHT,SPREAD,MAINT_DIST'
       : (src.key === 'live_afcd_trees'
         ? 'Department_Tree_ID,Tree_Species,Location_Chinese,Location_English'
         : 'Scientific_Name,Chinese_Name,Location_in_Chinese,Location_in_English');
     const geo = await fetchJsonWithTimeout(
-      `${base}?where=${encW}&outFields=${encodeURIComponent(outFlds)}&outSR=4326&resultRecordCount=240&f=geojson`,
-      14000
+      `${base}?where=${encW}&outFields=${encodeURIComponent(outFlds)}&outSR=4326&resultRecordCount=500&f=geojson`,
+      16000
     );
+    if (geo?.error) {
+      throw new Error(geo.error.message || 'CSDI GeoJSON error');
+    }
 
     const placeCounts = new Map();
     const points = [];
@@ -253,6 +260,7 @@ export async function querySpeciesInHkTreeApis(sciShort, zhName, hydSpecDomain) 
       if (!Array.isArray(c) || c.length < 2) continue;
       const lat = Number(c[1].toFixed(6));
       const lng = Number(c[0].toFixed(6));
+      if (!isValidHkCoord(lat, lng)) continue;
       let loc = '';
       let t = '';
       let sci = '';
@@ -328,7 +336,11 @@ export async function querySpeciesInHkTreeApis(sciShort, zhName, hydSpecDomain) 
     allPoints,
     queriedAt: Date.now(),
   };
-  _speciesQueryCache.set(cacheKey, result);
+  // Never permanently cache partial errors/timeouts or empty-geometry failures
+  const hasErr = depts.some((d) => d.error) || (totalCount > 0 && !allPoints.length);
+  if (!hasErr) {
+    _speciesQueryCache.set(cacheKey, result);
+  }
   return result;
 }
 

@@ -60,6 +60,7 @@ export const state = {
   bibleBySpecies: null,
   bibleByGenus: null,
   botanyCourse: null,
+  botanyFernsImgs: null,
   hkNaturalist: null,
   hkClassics: null,
   kubitzki: null,
@@ -1947,6 +1948,28 @@ export async function getBotanyCourse() {
     };
   }
   return state.botanyCourse;
+}
+
+let _botanyFernsImgsPromise = null;
+
+/** v3.17.0: Lazy-decrypt compressed botanical plates & diagrams for Book #6 (Ferns: Lessons in Survival) */
+export async function getBotanyFernsImage(imgKey) {
+  if (!isVaultUnlocked() || !imgKey) return '';
+  if (!state.botanyFernsImgs) {
+    if (!_botanyFernsImgsPromise) {
+      _botanyFernsImgsPromise = decryptVaultAsset('./data/vault_botany_ferns_imgs.enc')
+        .then((raw) => {
+          state.botanyFernsImgs = raw?.images || {};
+          return state.botanyFernsImgs;
+        })
+        .catch(() => ({}))
+        .finally(() => {
+          _botanyFernsImgsPromise = null;
+        });
+    }
+    await _botanyFernsImgsPromise;
+  }
+  return state.botanyFernsImgs?.[imgKey] || '';
 }
 
 // ---------------- The Hong Kong Naturalist (1930–1941) Lazy Archive Engine (v3.11.0) ----------------

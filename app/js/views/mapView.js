@@ -144,12 +144,48 @@ const viewState = {
   drawerOpen: false,
   searchQuery: '',
   highlightId: '',
+  speciesFocus: null,        // v3.17.0: { spId, sci, zh, offlineDots, offlineSummary } — isolates map to 1 species!
   liveSpeciesResult: null,   // Active species overlay from 439K live tree query
   viewportLiveDots: {},      // { live_hyd_trees: [...], ... }
   liveClosures: null,        // Latest CSDI closures override
   liveLoadingMsg: '',
   searchIndex: null,         // Flat normalized search records for instant search
 };
+
+function collectOfflineDotsForSpecies(od, spId) {
+  if (!od || !spId) return { offlineDots: [], offlineSummary: [] };
+  const specs = [
+    ['treewalks', '🌳 樹木研習徑', (x) => x.spId === spId],
+    ['ovt', '🏛️ 古樹名木', (x) => x.spId === spId],
+    ['dsd_trees', '🌊 渠務署離線樹', (x) => x.spId === spId],
+    ['cedd_trees', '🏗️ 土拓署離線樹', (x) => x.spId === spId],
+    ['dsd_eco_rivers', '🏞️ 生態河道紀錄', (x) => (x.flora || []).some((f) => f.id === spId)],
+  ];
+  const offlineDots = [];
+  const offlineSummary = [];
+  for (const [key, lbl, pred] of specs) {
+    const def = LAYER_BY_KEY.get(key);
+    const hits = (od.points?.[key] || []).filter(pred);
+    if (!hits.length) continue;
+    offlineSummary.push({ key, label: lbl, count: hits.length });
+    for (const item of hits) {
+      const isOvtStonewall = key === 'ovt' && /stone|石牆/i.test(item.tp || '');
+      offlineDots.push({
+        id: item.id,
+        lat: item.lat,
+        lng: item.lng,
+        color: isOvtStonewall ? '#7C2D12' : (def?.color || '#16A34A'),
+        r: Math.max(5.5, def?.r || 5.5),
+        shape: def?.shape || 'circle',
+        minZoom: 9,
+        label: item.t,
+        labelMinZoom: 16,
+        data: { layerKey: key, item, fromSpeciesFocus: true },
+      });
+    }
+  }
+  return { offlineDots, offlineSummary };
+}
 
 function getLayerPrefs() {
   if (!state.prefs.mapLayers || typeof state.prefs.mapLayers !== 'object') {
@@ -239,23 +275,38 @@ export async function renderMapView(root, params) {
   const idParam = params?.get('id') || '';
 
   if (spParam) {
-    const twHits = (od.points?.treewalks || []).filter((x) => x.spId === spParam);
-    const ovtHits = (od.points?.ovt || []).filter((x) => x.spId === spParam);
-    const dsdHits = (od.points?.dsd_trees || []).filter((x) => x.spId === spParam);
-    const ceddHits = (od.points?.cedd_trees || []).filter((x) => x.spId === spParam);
-    const rivHits = (od.points?.dsd_eco_rivers || []).filter((x) => (x.flora || []).some((f) => f.id === spParam));
-    if (twHits.length) setLayerOn('treewalks', true);
-    if (ovtHits.length) setLayerOn('ovt', true);
-    if (dsdHits.length) setLayerOn('dsd_trees', true);
-    if (ceddHits.length) setLayerOn('cedd_trees', true);
-    if (rivHits.length) setLayerOn('dsd_eco_rivers', true);
-    const combined = [...twHits, ...ovtHits, ...dsdHits, ...ceddHits, ...rivHits];
-    if (combined.length) {
-      viewState.highlightId = combined[0].id;
-      const firstKey = twHits.length ? 'treewalks' : (ovtHits.length ? 'ovt' : (dsdHits.length ? 'dsd_trees' : (ceddHits.length ? 'cedd_trees' : 'dsd_eco_rivers')));
-      initialFocus = { items: combined, first: combined[0], layerKey: firstKey };
+    // Enter clean Single-Species Focus Mode (NO unrelated background trees!)
+    const spObj = state.spById.get(spParam);
+    const { offlineDots, offlineSummary } = collectOfflineDotsForSpecies(od, spParam);
+    viewState.liveSpeciesResult = null;
+    viewState.speciesFocus = {
+      spId: spParam,
+      sci: spObj ? (spObj.sShort || spObj.sci || '') : '',
+      zh: spObj ? taxonDisplayZh(spObj) : '',
+      offlineDots,
+      offlineSummary,
+    };
+    if (offlineDots.length) {
+      viewState.highlightId = offlineDots[0].id;
+      initialFocus = {
+        items: offlineDots.map((d) => d.data.item),
+        first: offlineDots[0].data.item,
+        layerKey: offlineDots[0].data.layerKey,
+      };
     }
+  } else if (liveSpParam) {
+    const spObj = state.spById.get(liveSpParam);
+    const { offlineDots, offlineSummary } = collectOfflineDotsForSpecies(od, liveSpParam);
+    viewState.speciesFocus = {
+      spId: liveSpParam,
+      sci: spObj ? (spObj.sShort || spObj.sci || '') : '',
+      zh: spObj ? taxonDisplayZh(spObj) : '',
+      offlineDots,
+      offlineSummary,
+    };
   } else if (layerParam && idParam) {
+    viewState.speciesFocus = null;
+    viewState.liveSpeciesResult = null;
     setLayerOn(layerParam, true);
     const foundPt = (od.points?.[layerParam] || []).find((x) => x.id === idParam);
     const foundPl = (od.polylines?.[layerParam] || []).find((x) => x.id === idParam);
@@ -403,30 +454,64 @@ export async function renderMapView(root, params) {
 
   const renderLiveBanner = () => {
     const lr = viewState.liveSpeciesResult;
-    if (!lr) {
+    const sf = viewState.speciesFocus;
+    if (!lr && !sf) {
       liveBannerEl.hidden = true;
       liveBannerEl.innerHTML = '';
       return;
     }
     liveBannerEl.hidden = false;
-    const deptBadges = lr.depts
+    const spZh = lr?.zh || sf?.zh || '';
+    const spSci = lr?.sci || sf?.sci || '';
+    const spId = sf?.spId || '';
+    const livePts = lr?.allPoints?.length || 0;
+    const offPts = sf?.offlineDots?.length || 0;
+    const liveBadges = (lr?.depts || [])
       .filter((d) => d.count > 0)
       .map((d) => `<span class="badge badge-sz">${d.icon} ${esc(d.label)}: <strong>${d.count.toLocaleString()}</strong></span>`)
       .join('');
+    const offBadges = (sf?.offlineSummary || [])
+      .map((s) => `<span class="badge badge-native">${esc(s.label)}: <strong>${s.count}</strong></span>`)
+      .join('');
+    const totalShown = livePts + offPts;
+    const summaryLine = lr
+      ? `官方樹庫登記共 <strong>${lr.totalCount.toLocaleString()}</strong> 棵（地圖專注顯示 <strong>${totalShown}</strong> 個實地座標點）`
+      : `離線圖層共 <strong>${offPts}</strong> 個實地位置`;
     liveBannerEl.innerHTML = `
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <div>
-          <strong style="color:var(--primary);">🌳 全港官方樹庫實地分佈：${esc(lr.zh || lr.sci)}${lr.sci ? ` <em>${esc(lr.sci)}</em>` : ''}</strong>
-          <span style="font-size:0.82rem; color:var(--ink-2); margin-left:6px;">全港登記共 <strong>${lr.totalCount.toLocaleString()}</strong> 棵（地圖顯示 ${lr.allPoints.length} 個實地座標點）</span>
-          <div class="pill-bar" style="gap:5px; margin-top:5px;">${deptBadges || '<span style="font-size:0.78rem; color:var(--ink-3);">此學名暫無於 4 個大型樹庫找到紀錄</span>'}</div>
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
+        <div style="flex:1; min-width:220px;">
+          <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px;">
+            <strong style="color:var(--primary);">🎯 單一物種實地分佈模式：${esc(spZh || spSci)}${spSci && spSci !== spZh ? ` <em>${esc(spSci)}</em>` : ''}</strong>
+            <span class="badge badge-both">已自動隱藏其他無關樹種</span>
+          </div>
+          <div style="font-size:0.81rem; color:var(--ink-2); margin-top:3px;">${summaryLine}</div>
+          <div class="pill-bar" style="gap:5px; margin-top:5px;">
+            ${liveBadges}${offBadges}
+            ${!liveBadges && !offBadges ? '<span style="font-size:0.78rem; color:var(--ink-3);">此物種暫無於 4 個大型樹庫找到紀錄</span>' : ''}
+          </div>
         </div>
-        <button type="button" id="btn-clear-live-sp" class="btn btn-sm">× 清除樹種分佈</button>
+        <div style="display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          ${spId ? `<a href="${taxonUrl('species', spId)}" class="btn btn-sm btn-soft">🌿 返回物種詳情</a>` : ''}
+          ${(!lr && spSci) ? `<button type="button" id="btn-focus-query-live" class="btn btn-sm btn-primary">📡 同步查 43.9 萬棵官方樹庫</button>` : ''}
+          <button type="button" id="btn-clear-live-sp" class="btn btn-sm">× 結束物種篩選（恢復圖層）</button>
+        </div>
       </div>
     `;
+    liveBannerEl.querySelector('#btn-focus-query-live')?.addEventListener('click', () => {
+      runLiveSpeciesLookup(spSci, spZh, spId);
+    });
     liveBannerEl.querySelector('#btn-clear-live-sp')?.addEventListener('click', () => {
       viewState.liveSpeciesResult = null;
+      viewState.speciesFocus = null;
+      viewState.highlightId = '';
+      if (location.hash.includes('liveSp=') || location.hash.includes('sp=')) {
+        history.replaceState(null, '', '#/map');
+      }
+      setStatusChip('');
       renderLiveBanner();
       syncAllMapLayers();
+      refreshViewportLiveTrees(mapInst?.getBounds());
+      showToast('已退出單一物種專注模式，恢復原本圖層設定', 1800);
     });
   };
 
@@ -526,70 +611,76 @@ export async function renderMapView(root, params) {
     }
     mapInst.setPolylines(polylines);
 
-    // 4. POI Dots (offline layers + viewport live trees + live species overlay)
+    // 4. POI Dots — In Single-Species Focus Mode, ONLY plot target species (live + offline) and isolate ALL unrelated trees!
     const dots = [];
-    for (const g of LAYER_GROUPS) {
-      for (const def of g.layers) {
-        if (def.kind !== 'point' || !isLayerOn(def.key)) continue;
-        const arr = def.key === 'closed_facilities'
-          ? (viewState.liveClosures?.closed_facilities || od.points?.closed_facilities || [])
-          : (od.points?.[def.key] || []);
-        for (const item of arr) {
-          const isOvtStonewall = def.key === 'ovt' && /stone|石牆/i.test(item.tp || '');
-          dots.push({
-            id: item.id,
-            lat: item.lat,
-            lng: item.lng,
-            color: isOvtStonewall ? '#7C2D12' : def.color,
-            r: def.r,
-            shape: def.shape,
-            minZoom: def.minZoom || 9,
-            label: item.t,
-            labelMinZoom: (def.key === 'treewalks' || def.key === 'country_parks' || def.key === 'geopark_vc' || def.key === 'dsd_eco_rivers' || def.key === 'marine_parks') ? 14 : (def.key === 'dsd_trees' || def.key === 'cedd_trees' ? 18 : 17),
-            highlight: viewState.highlightId === item.id,
-            data: { layerKey: def.key, item },
-          });
-        }
-      }
-    }
+    const inSpeciesFocus = !!(viewState.liveSpeciesResult || viewState.speciesFocus);
 
-    // Add viewport live trees (if any live tree layers are ON)
-    for (const lk of Object.keys(LIVE_TREE_SOURCES)) {
-      if (!isLayerOn(lk)) continue;
-      const def = LAYER_BY_KEY.get(lk);
-      for (const item of viewState.viewportLiveDots[lk] || []) {
-        dots.push({
-          id: item.id,
-          lat: item.lat,
-          lng: item.lng,
-          color: def.color,
-          r: def.r,
-          shape: 'circle',
-          minZoom: 14,
-          label: item.t,
-          labelMinZoom: 18,
-          highlight: viewState.highlightId === item.id,
-          data: { layerKey: lk, item },
-        });
+    if (inSpeciesFocus) {
+      // Plot target species's offline points (Tree Walks, OVT, DSD/CEDD Trees, Eco-Rivers)
+      for (const odot of viewState.speciesFocus?.offlineDots || []) {
+        dots.push({ ...odot, highlight: viewState.highlightId === odot.id });
       }
-    }
-
-    // Add active live species distribution points (from detailView or live tree search!)
-    if (viewState.liveSpeciesResult?.allPoints?.length) {
-      for (const item of viewState.liveSpeciesResult.allPoints) {
+      // Plot target species's live 439K CSDI tree points
+      for (const item of viewState.liveSpeciesResult?.allPoints || []) {
         dots.push({
           id: item.id,
           lat: item.lat,
           lng: item.lng,
           color: item.color || '#16A34A',
-          r: 5.5,
+          r: 5.8,
           shape: 'circle',
           minZoom: 9,
           label: item.t,
-          labelMinZoom: 18,
+          labelMinZoom: 17,
           highlight: viewState.highlightId === item.id,
           data: { layerKey: item.layerKey, item, fromLiveSp: true },
         });
+      }
+    } else {
+      for (const g of LAYER_GROUPS) {
+        for (const def of g.layers) {
+          if (def.kind !== 'point' || !isLayerOn(def.key)) continue;
+          const arr = def.key === 'closed_facilities'
+            ? (viewState.liveClosures?.closed_facilities || od.points?.closed_facilities || [])
+            : (od.points?.[def.key] || []);
+          for (const item of arr) {
+            const isOvtStonewall = def.key === 'ovt' && /stone|石牆/i.test(item.tp || '');
+            dots.push({
+              id: item.id,
+              lat: item.lat,
+              lng: item.lng,
+              color: isOvtStonewall ? '#7C2D12' : def.color,
+              r: def.r,
+              shape: def.shape,
+              minZoom: def.minZoom || 9,
+              label: item.t,
+              labelMinZoom: (def.key === 'treewalks' || def.key === 'country_parks' || def.key === 'geopark_vc' || def.key === 'dsd_eco_rivers' || def.key === 'marine_parks') ? 14 : (def.key === 'dsd_trees' || def.key === 'cedd_trees' ? 18 : 17),
+              highlight: viewState.highlightId === item.id,
+              data: { layerKey: def.key, item },
+            });
+          }
+        }
+      }
+
+      // Add viewport live trees (if any live tree layers are ON)
+      for (const lk of Object.keys(LIVE_TREE_SOURCES)) {
+        if (!isLayerOn(lk)) continue;
+        const def = LAYER_BY_KEY.get(lk);
+        for (const item of viewState.viewportLiveDots[lk] || []) {
+          dots.push({
+            id: item.id,
+            lat: item.lat,
+            lng: item.lng,
+            color: def.color,
+            r: def.r,
+            shape: 'circle',
+            minZoom: 14,
+            label: item.t,
+            labelMinZoom: 18,
+            highlight: viewState.highlightId === item.id,
+            data: { layerKey: lk, item },
+          });
+        }
       }
     }
 
@@ -597,7 +688,9 @@ export async function renderMapView(root, params) {
   };
 
   // Fetch viewport live trees when any of the 4 live tree layers is ON & zoom >= 15
+  // (Paused automatically during Single-Species Focus Mode so unrelated trees NEVER flood the map!)
   const refreshViewportLiveTrees = async (bounds) => {
+    if (viewState.liveSpeciesResult || viewState.speciesFocus) return;
     const activeLive = Object.keys(LIVE_TREE_SOURCES).filter((k) => isLayerOn(k));
     if (!activeLive.length) return;
     if (!bounds || bounds.zoom < 15) {
@@ -983,6 +1076,11 @@ export async function renderMapView(root, params) {
     const cb = e.target.closest('input[data-lyr]');
     if (!cb) return;
     const key = cb.dataset.lyr;
+    if (viewState.speciesFocus || viewState.liveSpeciesResult) {
+      viewState.speciesFocus = null;
+      viewState.liveSpeciesResult = null;
+      renderLiveBanner();
+    }
     setLayerOn(key, cb.checked);
     await syncAllMapLayers();
     if (cb.checked && LIVE_TREE_SOURCES[key]) {
@@ -998,6 +1096,9 @@ export async function renderMapView(root, params) {
   drawerEl.addEventListener('click', async (e) => {
     const pre = e.target.closest('[data-preset]')?.dataset.preset;
     if (pre) {
+      viewState.speciesFocus = null;
+      viewState.liveSpeciesResult = null;
+      renderLiveBanner();
       for (const g of LAYER_GROUPS) {
         for (const l of g.layers) setLayerOn(l.key, false);
       }
@@ -1049,24 +1150,34 @@ export async function renderMapView(root, params) {
     }
   });
 
-  // Live 439K Tree Species Query Helper
-  const runLiveSpeciesLookup = async (sciShort, zhName) => {
+  // Live 439K Tree Species Query Helper (activates clean Single-Species Focus Mode!)
+  const runLiveSpeciesLookup = async (sciShort, zhName, spId = '') => {
     setStatusChip(`📡 正在聯網查詢全港 43.9 萬棵官方樹庫：${zhName || sciShort}…`);
     try {
       const res = await querySpeciesInHkTreeApis(sciShort, zhName, od.hydSpecDomain);
       viewState.liveSpeciesResult = res;
+      if (spId) {
+        const { offlineDots, offlineSummary } = collectOfflineDotsForSpecies(od, spId);
+        viewState.speciesFocus = { spId, sci: sciShort, zh: zhName, offlineDots, offlineSummary };
+      } else {
+        viewState.speciesFocus = { spId: '', sci: sciShort, zh: zhName, offlineDots: [], offlineSummary: [] };
+      }
       renderLiveBanner();
       await syncAllMapLayers();
-      if (res.allPoints.length) {
+      const allFocusPts = [
+        ...(viewState.speciesFocus?.offlineDots || []),
+        ...(res.allPoints || []),
+      ].filter((p) => p.lat >= 22.10 && p.lat <= 22.58 && p.lng >= 113.80 && p.lng <= 114.48);
+      if (allFocusPts.length) {
         let minLa = 99, minLn = 999, maxLa = -99, maxLn = -999;
-        for (const p of res.allPoints) {
+        for (const p of allFocusPts) {
           if (p.lat < minLa) minLa = p.lat;
           if (p.lat > maxLa) maxLa = p.lat;
           if (p.lng < minLn) minLn = p.lng;
           if (p.lng > maxLn) maxLn = p.lng;
         }
         mapInst.fitBounds([minLa, minLn, maxLa, maxLn], 15);
-        setStatusChip(`🌳 找到 ${res.totalCount.toLocaleString()} 棵官方登記樹木（已繪製 ${res.allPoints.length} 點）`);
+        setStatusChip(`🎯 只顯示「${zhName || sciShort}」：共 ${res.totalCount.toLocaleString()} 棵官方樹（地圖繪製 ${allFocusPts.length} 點）`);
       } else {
         setStatusChip('');
         showToast(`未於 4 個大型官方樹庫找到「${zhName || sciShort}」的紀錄`, 2600);
@@ -1125,6 +1236,11 @@ export async function renderMapView(root, params) {
           searchCardEl?.classList.remove('is-fs-open');
         }
         if (!h) return;
+        if (viewState.speciesFocus || viewState.liveSpeciesResult) {
+          viewState.speciesFocus = null;
+          viewState.liveSpeciesResult = null;
+          renderLiveBanner();
+        }
         if (h.kind === 'sighting') {
           setLayerOn('sightings', true);
           await syncAllMapLayers();
@@ -1161,13 +1277,17 @@ export async function renderMapView(root, params) {
   root.querySelector('#btn-live-tree-search')?.addEventListener('click', () => {
     const q = (searchInp?.value || '').trim();
     if (!q) {
-      showToast('請先於左方搜尋欄輸入中文樹名或拉丁學名（如：榕樹、白桂木、Acacia confusa）', 2600);
+      showToast('請先於左方搜尋欄輸入中文樹名或拉丁學名（如：榕樹、藍花楹、Acacia confusa）', 2600);
       searchInp?.focus();
       return;
     }
     searchResEl.hidden = true;
     const sp = matchSpeciesBySciOrZh(q, q);
-    runLiveSpeciesLookup(sp ? (sp.sShort || sp.sci) : (/^[A-Za-z]/.test(q) ? q : ''), sp ? taxonDisplayZh(sp) : q);
+    runLiveSpeciesLookup(
+      sp ? (sp.sShort || sp.sci) : (/^[A-Za-z]/.test(q) ? q : ''),
+      sp ? taxonDisplayZh(sp) : q,
+      sp ? sp.id : ''
+    );
   });
 
   // Initial sync & deep-link focus
@@ -1196,7 +1316,7 @@ export async function renderMapView(root, params) {
   } else if (liveSpParam) {
     const sp = state.spById.get(liveSpParam);
     if (sp) {
-      runLiveSpeciesLookup(sp.sShort || sp.sci, taxonDisplayZh(sp));
+      runLiveSpeciesLookup(sp.sShort || sp.sci, taxonDisplayZh(sp), liveSpParam);
     }
   }
 }

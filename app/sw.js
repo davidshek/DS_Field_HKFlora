@@ -1,5 +1,5 @@
-/* Hong Kong Field Flora — Offline-First Service Worker (v3.16.0) */
-const CACHE_NAME = 'hk-flora-v24';
+/* Hong Kong Field Flora — Offline-First Service Worker (v3.17.0) */
+const CACHE_NAME = 'hk-flora-v25';
 const TILE_CACHE = 'hk-flora-tiles-v1';
 
 const APP_SHELL = [
@@ -52,6 +52,7 @@ const APP_SHELL = [
   './data/vault_hk_habitat.enc',
   './data/vault_tw_ferns.enc',
   './data/vault_tw_fern_drawings.enc',
+  './data/vault_botany_ferns_imgs.enc',
 ];
 
 self.addEventListener('install', (event) => {

@@ -611,7 +611,7 @@ export async function renderDetailView(root, rank, id, params) {
         outEl.innerHTML = `
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:7px;">
             <strong style="color:var(--primary); font-size:0.9rem;">✅ 查獲 ${res.totalCount.toLocaleString()} 棵香港官方登記實地樹木！</strong>
-            <a href="#/map?liveSp=${encodeURIComponent(id)}" class="btn btn-sm btn-primary">🗺️ 在郊野地圖顯示位置 →</a>
+            <a href="#/map?liveSp=${encodeURIComponent(id)}" class="btn btn-sm btn-primary">🎯 在郊野地圖專注顯示本種位置 →</a>
           </div>
           <div class="pill-bar" style="gap:5px; margin-bottom:7px;">${deptPills}</div>
           ${topPlaces.length ? `
@@ -619,6 +619,9 @@ export async function renderDetailView(root, rank, id, params) {
               <strong>常見實地賞樹地點：</strong>${topPlaces.map((p) => `${esc(p.loc)} (${p.count})`).join('、')}
             </div>` : ''}
         `;
+        // Also upgrade top-right card header map link so either map button opens Single-Species Focus with live results!
+        const hdrMapBtn = btn.closest('.hk-tree-loc-card')?.querySelector('a[href^="#/map?sp="]');
+        if (hdrMapBtn) hdrMapBtn.setAttribute('href', `#/map?liveSp=${encodeURIComponent(id)}`);
       }
     } catch (err) {
       if (outEl.isConnected) {
@@ -741,7 +744,8 @@ export async function renderDetailView(root, rank, id, params) {
   root.querySelector('#btn-tap-dict')?.addEventListener('click', () => {
     prefs.tapDict = !prefs.tapDict;
     saveLocal();
-    showToast(prefs.tapDict ? '📖 已開啟點詞查字典：點擊英文描述任何生字即可即時查閱！' : '已關閉單點查詞（仍可雙擊英文詞查字典）', 2200);
+    window.dispatchEvent(new CustomEvent('flora:tapdict-changed'));
+    showToast(prefs.tapDict ? '📖 已開啟全站單點查詞：點按任何中英文植物詞即可查字典！' : '已關閉單點查詞（仍可隨時反白選字或雙擊查詞）', 2200);
     renderDetailView(root, rank, id, params);
   });
 

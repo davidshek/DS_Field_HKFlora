@@ -66,6 +66,7 @@ from hk_tree_omnibus_ocr_parser import parse_hk_tree_omnibus  # noqa: E402
 from kubitzki_parser import parse_kubitzki  # noqa: E402
 from hk_outdoor_fetcher import compile_hk_outdoor_and_habitat  # noqa: E402
 from tw_ferns_ocr_parser import parse_tw_ferns  # noqa: E402
+from ferns_survival_parser import parse_ferns_survival  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -3522,10 +3523,22 @@ def main() -> None:
     )
     if tw_botany_part and tw_botany_part.get("chapters") and any(c.get("sections") for c in tw_botany_part["chapters"]):
         botany_course_data["parts"].append(tw_botany_part)
-        botany_course_data["stats"]["parts"] = len(botany_course_data["parts"])
-        botany_course_data["stats"]["chapters"] = sum(len(p["chapters"]) for p in botany_course_data["parts"])
-        botany_course_data["stats"]["sections"] = sum(len(c["sections"]) for p in botany_course_data["parts"] for c in p["chapters"])
-        botany_course_data["stats"]["books"] = len({p.get("bookId", "capon") for p in botany_course_data["parts"]})
+
+    # v3.17.0 (Phase 21): 《Ferns: Lessons in Survival》(2025 EPUB) -> Book #6 in vault_botany.enc + vault_botany_ferns_imgs.enc!
+    all_sps_with_tw = outdoor_sps_all + list(tw_ferns_data.get("newSpeciesDetail", {}).values())
+    ferns_surv_part, ferns_surv_imgs = parse_ferns_survival(kub_fams_all, kub_gens_all, all_sps_with_tw, REF_DIR)
+    fs_st = ferns_surv_part["stats"]
+    print(
+        f"      Ferns: Lessons in Survival (2025): {fs_st['chapters']} chapters, {fs_st['sections']} sections "
+        f"({fs_st['words']:,} words), {fs_st['images']} botanical plates/diagrams, {fs_st['linkedTaxa']} App taxa linked in {fs_st['parseSeconds']}s"
+    )
+    if ferns_surv_part and ferns_surv_part.get("chapters"):
+        botany_course_data["parts"].append(ferns_surv_part)
+
+    botany_course_data["stats"]["parts"] = len(botany_course_data["parts"])
+    botany_course_data["stats"]["chapters"] = sum(len(p["chapters"]) for p in botany_course_data["parts"])
+    botany_course_data["stats"]["sections"] = sum(len(c["sections"]) for p in botany_course_data["parts"] for c in p["chapters"])
+    botany_course_data["stats"]["books"] = len({p.get("bookId", "capon") for p in botany_course_data["parts"]})
 
     # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
     dict_by_key = {e["t"].lower(): e for e in botanical_dict.get("entries", [])}
@@ -3670,6 +3683,10 @@ def main() -> None:
             "twFernsFamilies": twf_st["familyGuides"],
             "twFernsDrawings": twf_st["drawings"],
             "twFernsRedList": twf_st["redListCount"],
+            "botanyBooks": botany_course_data["stats"]["books"],
+            "fernsSurvivalSections": fs_st["sections"],
+            "fernsSurvivalImages": fs_st["images"],
+            "fernsSurvivalLinkedTaxa": fs_st["linkedTaxa"],
         },
         "treeWalkBySp": outdoor_kfbg_links["treeWalkBySp"],
         "ovtBySp": outdoor_kfbg_links["ovtBySp"],
@@ -3893,7 +3910,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.16.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.17.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3937,6 +3954,9 @@ def main() -> None:
     sizes["vault_tw_fern_drawings.enc"] = encrypt_json_to_vault(
         tw_drawings_data, OUT_DIR / "vault_tw_fern_drawings.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_botany_ferns_imgs.enc"] = encrypt_json_to_vault(
+        ferns_surv_imgs, OUT_DIR / "vault_botany_ferns_imgs.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3949,7 +3969,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.16.0",
+        "appVersion": "3.17.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -3992,6 +4012,7 @@ def main() -> None:
             "data/vault_hk_habitat.enc",
             "data/vault_tw_ferns.enc",
             "data/vault_tw_fern_drawings.enc",
+            "data/vault_botany_ferns_imgs.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

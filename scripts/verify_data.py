@@ -220,6 +220,7 @@ def main() -> None:
             '"hkOmnibus"', "S_OMNI_", "杜羅華", "vault_hk_classics.json",
             "The Families and Genera of Vascular Plants", "vault_kubitzki.json", '"hkClassicsIndex"',
             "S_TWF_", '"twFern"', "郭城孟", "蕨類圖鑑", "vault_tw_ferns.json", "vault_tw_fern_drawings.json",
+            "Fay-Wei Li", "ferns_survival", "vault_botany_ferns_imgs.json",
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -282,11 +283,21 @@ def main() -> None:
     assert "_Botany" not in bot_all_txt, "Prepress _Botany slug leaked into vault_botany.enc!"
     assert v_bot["glossary"][0]["t"].lower() == "abscisic acid", f"Unexpected first Botany glossary term: {v_bot['glossary'][0]}"
     bot_books = {p.get("bookId") for p in v_bot["parts"]}
-    assert {"capon", "edie1978", "bentham1861", "omnibus", "twferns"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
+    assert {"capon", "edie1978", "bentham1861", "omnibus", "twferns", "ferns_survival"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
+    fs_part = next((p for p in v_bot["parts"] if p.get("bookId") == "ferns_survival"), None)
+    assert fs_part and len(fs_part.get("chapters", [])) == 12, f"Expected 12 chapters in ferns_survival, got {fs_part and len(fs_part.get('chapters', []))}"
+    fs_secs = sum(len(c.get("sections", [])) for c in fs_part["chapters"])
+    assert fs_secs >= 75, f"Low ferns_survival sections: {fs_secs}"
     print(
         f"PASS: vault_botany.enc decrypted & verified! "
         f"({len(bot_books)} books, {b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
     )
+
+    v_fsi = decrypt_vault_to_json(DATA_DIR / "vault_botany_ferns_imgs.enc", pw)
+    fsi_map = v_fsi.get("images", {})
+    assert len(fsi_map) >= 60, f"Low Ferns Survival images count: {len(fsi_map)}"
+    assert next(iter(fsi_map.values())).startswith("data:image/jpeg;base64,"), "Ferns image must be base64 JPEG!"
+    print(f"PASS: vault_botany_ferns_imgs.enc decrypted & verified! ({len(fsi_map)} botanical plates & diagrams)")
 
     # Verify v3.11.0 The Hong Kong Naturalist (1930-1941) Vault (vault_hknat.enc)
     v_hkn = decrypt_vault_to_json(DATA_DIR / "vault_hknat.enc", pw)

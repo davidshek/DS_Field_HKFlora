@@ -11,12 +11,15 @@
 import {
   esc,
   getBotanicalDict,
+  getBotanyCourse,
   getLatinDict,
   getMabberleyDict,
+  isVaultUnlocked,
   lookupDictEntry,
   lookupLatinEntry,
   lookupMabberleyEntry,
   state,
+  taxonDisplayZh,
 } from './store.js';
 import { normalizeSearch } from './s2t.js';
 import { navigate, taxonUrl } from './router.js';
@@ -523,7 +526,153 @@ function ensureDictDialog() {
   };
 }
 
-export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
+const HAS_CJK_RE = /[\u4e00-\u9fff]/;
+
+function searchLocalTraitsZh(rawQuery) {
+  const qNorm = normalizeSearch(rawQuery);
+  if (!qNorm) return [];
+  const all = [...(state.traits || []), ...(state.indumentum || [])];
+  const exact = [];
+  const sub = [];
+  for (const t of all) {
+    const zhNorm = normalizeSearch(t.zh || '');
+    const hay = normalizeSearch(`${t.zh || ''} ${t.en || ''} ${t.desc || ''}`);
+    if (zhNorm === qNorm || zhNorm.split(/[、／/\s（）()]+/).includes(qNorm)) {
+      exact.push(t);
+    } else if (hay.includes(qNorm)) {
+      sub.push(t);
+    }
+  }
+  return [...exact, ...sub].slice(0, 8);
+}
+
+function searchLocalTaxaZh(rawQuery) {
+  const qNorm = normalizeSearch(rawQuery);
+  if (!qNorm || qNorm.length < 2) return [];
+  const out = [];
+  const push = (rank, item) => {
+    out.push({
+      rank,
+      id: item.id,
+      zh: taxonDisplayZh(item) || item.sci,
+      sci: item.sShort || item.sci || '',
+      hk: !!item.hk,
+    });
+  };
+  for (const f of state.families || []) {
+    if (f._q?.includes(qNorm)) {
+      push('family', f);
+      if (out.length >= 3) break;
+    }
+  }
+  for (const g of state.genera || []) {
+    if (g._q?.includes(qNorm)) {
+      push('genus', g);
+      if (out.length >= 6) break;
+    }
+  }
+  const spExact = [];
+  const spSub = [];
+  for (const s of state.species || []) {
+    if (!s._q?.includes(qNorm)) continue;
+    const zNorm = normalizeSearch(`${s.zhHK || ''} ${s.zhTW || ''} ${s.zhSZ || ''}`);
+    if (zNorm.split(/[、,，/\s]+/).includes(qNorm)) spExact.push(s);
+    else if (spSub.length < 8) spSub.push(s);
+  }
+  for (const s of [...spExact, ...spSub].slice(0, 6)) push('species', s);
+  return out.slice(0, 10);
+}
+
+function searchTwFernGlossaryZh(rawQuery) {
+  const bc = state.botanyCourse;
+  if (!bc || !rawQuery) return [];
+  const qNorm = normalizeSearch(rawQuery);
+  if (!qNorm || qNorm.length < 2) return [];
+  const hits = [];
+  for (const sid of ['twf_gloss_v1', 'twf_gloss_v2']) {
+    const sec = bc._secById?.get(sid);
+    if (!sec?.d) continue;
+    const txt = String(sec.d);
+    const normTxt = normalizeSearch(txt);
+    let pos = 0;
+    let found = 0;
+    while ((pos = normTxt.indexOf(qNorm, pos)) >= 0 && found < 2) {
+      const start = Math.max(0, pos - 24);
+      const end = Math.min(txt.length, pos + qNorm.length + 90);
+      const snip = (start > 0 ? '…' : '') + txt.slice(start, end).replace(/\s+/g, ' ').trim() + (end < txt.length ? '…' : '');
+      hits.push({ vol: sid.endsWith('v1') ? 1 : 2, snip });
+      pos += qNorm.length + 40;
+      found++;
+    }
+  }
+  return hits.slice(0, 3);
+}
+
+function renderChineseSmartPanel(rawQuery, enDict) {
+  const traits = searchLocalTraitsZh(rawQuery);
+  const taxa = searchLocalTaxaZh(rawQuery);
+  const twGloss = searchTwFernGlossaryZh(rawQuery);
+  const { exact, items, total } = searchDictEntries(enDict, rawQuery, 10);
+  const enCards = [
+    ...(exact ? [renderDictEntryCard(exact, { compact: true })] : []),
+    ...items.map((e) => renderDictEntryCard(e, { compact: true })),
+  ];
+
+  const blocks = [];
+  if (traits.length) {
+    blocks.push(`
+      <div class="dict-zh-panel">
+        <div style="font-size:0.82rem; font-weight:800; color:var(--primary);">🌿 本 App 雙語植物形態特徵釋義（${traits.length}）</div>
+        ${traits.map((t) => `
+          <div class="dict-trait-row">
+            <div style="flex:1; min-width:180px;">
+              <div style="font-weight:700; font-size:0.9rem; color:var(--ink);">
+                ${esc(t.zh)} <span style="font-weight:500; font-size:0.82rem; color:var(--primary);">${esc(t.en || '')}</span>
+              </div>
+              ${t.desc ? `<div style="font-size:0.82rem; color:var(--ink-2); margin-top:2px; line-height:1.5;">${esc(t.desc)}</div>` : ''}
+            </div>
+            <a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=${encodeURIComponent(t.organ || '')}" class="btn btn-sm btn-soft" data-dict-nav>篩選具此特徵植物 →</a>
+          </div>`).join('')}
+      </div>`);
+  }
+
+  if (twGloss.length) {
+    blocks.push(`
+      <div class="dict-zh-panel">
+        <div style="font-size:0.82rem; font-weight:800; color:#0F766E;">🇹🇼 郭城孟《台灣蕨類圖鑑》名詞解釋摘錄</div>
+        ${twGloss.map((g) => `
+          <div style="font-size:0.83rem; line-height:1.58; color:var(--ink); background:var(--surface); padding:7px 10px; border-radius:6px; border:1px solid var(--border);">
+            <span class="badge badge-twfern" style="margin-right:5px;">第 ${g.vol} 冊名詞解釋</span>${esc(g.snip)}
+          </div>`).join('')}
+      </div>`);
+  }
+
+  if (enCards.length) {
+    blocks.push(`
+      <div style="display:grid; gap:8px;">
+        <div style="font-size:0.82rem; font-weight:800; color:var(--primary);">📚 英文權威植物詞典對應詞條（共 ${total} 筆）</div>
+        ${enCards.join('')}
+      </div>`);
+  }
+
+  if (taxa.length) {
+    blocks.push(`
+      <div class="dict-zh-panel">
+        <div style="font-size:0.82rem; font-weight:800; color:var(--primary);">🔎 本 App 匹配植物科屬種（點擊直達詳情頁）</div>
+        <div class="pill-bar" style="gap:6px;">
+          ${taxa.map((x) => {
+            const rk = x.rank === 'family' ? '科' : (x.rank === 'genus' ? '屬' : '種');
+            return `<a href="${taxonUrl(x.rank, x.id)}" class="river-flora-chip" data-dict-nav><span style="opacity:0.7; font-size:0.7rem;">${rk}</span><strong>${esc(x.zh)}</strong><em>${esc(x.sci)}</em></a>`;
+          }).join('')}
+        </div>
+      </div>`);
+  }
+
+  if (!blocks.length) return '';
+  return blocks.join('');
+}
+
+export async function openDictModal(initialQuery = '', { mode = 'en', autoDetect = false } = {}) {
   const { dlg, titleEl, body } = ensureDictDialog();
   if (!dlg || !body) return;
 
@@ -537,7 +686,7 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
 
   const ensureLoaded = async () => {
     if (curMode === 'en' && !enDict) {
-      body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入離線英文植物詞典…</p></div>`;
+      body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入離線中英植物詞典…</p></div>`;
       enDict = await getBotanicalDict();
     } else if ((curMode === 'latin' || curMode === 'bible') && !latinDict) {
       body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入離線拉丁詞源與聖經植物詞典…</p></div>`;
@@ -546,7 +695,25 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
       body.innerHTML = `<div class="loading-screen" style="padding:30px;"><div class="spinner"></div><p>載入《Mabberley's Plant-Book (4th ed.)》世界科屬大詞典（25,700+ 條）…</p></div>`;
       mabDict = await getMabberleyDict();
     }
+    if (HAS_CJK_RE.test(query) && !state.botanyCourse) {
+      getBotanyCourse().catch(() => null);
+    }
   };
+
+  // Smart auto-detect when triggered globally on an English/Latin word absent from Kew/CSIRO glossary
+  if (autoDetect && query && !HAS_CJK_RE.test(query) && curMode === 'en') {
+    await ensureLoaded();
+    const enRes = searchDictEntries(enDict, query, 5);
+    if (!enRes.exact && !enRes.items.length) {
+      if (!latinDict) latinDict = await getLatinDict().catch(() => null);
+      if (lookupLatinEntry(query)) {
+        curMode = 'latin';
+      } else {
+        if (!mabDict) mabDict = await getMabberleyDict().catch(() => null);
+        if (lookupMabberleyEntry(query)) curMode = 'mabberley';
+      }
+    }
+  }
 
   const renderBody = async () => {
     if (titleEl) {
@@ -572,31 +739,41 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
 
     let resultsHtml = '';
     if (curMode === 'en') {
-      const { exact, items, total } = searchDictEntries(enDict, query, 18);
-      if (!query) {
-        resultsHtml = `
-          <div class="card" style="background:var(--bg-alt); padding:12px 14px;">
-            <div style="font-size:0.84rem; font-weight:700; color:var(--primary); margin-bottom:7px;">💡 常見 FOHK 植物誌英文術語（點擊試查）：</div>
-            <div class="pill-bar" style="gap:6px;">
-              ${['acuminate', 'cuneate', 'glabrous', 'puberulent', 'stellate', 'stipule', 'petiole', 'caducous', 'chartaceous', 'coriaceous', 'actinomorphic', 'indusium', 'rhizome', 'panicle', 'corymb', 'pneumatophore'].map((w) =>
-                `<button type="button" class="example-chip" data-dict-jump="${w}">${w}</button>`
-              ).join('')}
-            </div>
-          </div>`;
-      } else if (!exact && !items.length) {
-        resultsHtml = `
+      if (query && HAS_CJK_RE.test(query)) {
+        const zhHtml = renderChineseSmartPanel(query, enDict);
+        resultsHtml = zhHtml || `
           <div class="empty-state">
-            英文植物詞典暫無「${esc(query)}」的直接條目。<br/>
-            <span style="font-size:0.82rem; color:var(--ink-3);">如係植物拉丁科屬名、異名或命名人縮寫，可一鍵切換查詢！</span><br/><br/>
-            <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="latin">🏛️ 改查拉丁詞源「${esc(query)}」→</button>
-              <button type="button" class="btn btn-soft btn-sm" data-switch-mode="mabberley">📘 改查 Mabberley「${esc(query)}」→</button>
-            </div>
+            本地中英植物詞典、形態特徵庫與名錄暫無「${esc(query)}」的直接條目。<br/>
+            <span style="font-size:0.82rem; color:var(--ink-3);">可試用較簡短核心植物術語（如「托葉」「孢膜」「羽狀複葉」「星狀毛」），或切換查聖經植物！</span><br/><br/>
+            <button type="button" class="btn btn-soft btn-sm" data-switch-mode="bible">✝️ 改查聖經植物「${esc(query)}」→</button>
           </div>`;
       } else {
-        resultsHtml = `
-          ${exact ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary);">🎯 精準匹配：</div>${renderDictEntryCard(exact, { compact: true })}` : ''}
-          ${items.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-3); margin-top:${exact ? '4px' : '0'};">${exact ? '相關／同字首詞條' : `共找到 ${total} 個符合詞條`}（顯示前 ${items.length} 項）：</div>${items.map((e) => renderDictEntryCard(e, { compact: true })).join('')}` : ''}`;
+        const { exact, items, total } = searchDictEntries(enDict, query, 18);
+        if (!query) {
+          resultsHtml = `
+            <div class="card" style="background:var(--bg-alt); padding:12px 14px;">
+              <div style="font-size:0.84rem; font-weight:700; color:var(--primary); margin-bottom:7px;">💡 常見植物誌中英文術語（點擊試查，或於全 App 任何頁面反白選字／雙擊查詢）：</div>
+              <div class="pill-bar" style="gap:6px;">
+                ${['acuminate', 'cuneate', 'glabrous', 'puberulent', 'stellate', 'stipule', 'petiole', 'caducous', 'indusium', 'rhizome', '羽狀複葉', '孢膜', '托葉', '星狀毛', '全緣'].map((w) =>
+                  `<button type="button" class="example-chip" data-dict-jump="${w}">${w}</button>`
+                ).join('')}
+              </div>
+            </div>`;
+        } else if (!exact && !items.length) {
+          resultsHtml = `
+            <div class="empty-state">
+              英文植物詞典暫無「${esc(query)}」的直接條目。<br/>
+              <span style="font-size:0.82rem; color:var(--ink-3);">如係植物拉丁科屬名、異名或命名人縮寫，可一鍵切換查詢！</span><br/><br/>
+              <div style="display:flex; justify-content:center; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn btn-soft btn-sm" data-switch-mode="latin">🏛️ 改查拉丁詞源「${esc(query)}」→</button>
+                <button type="button" class="btn btn-soft btn-sm" data-switch-mode="mabberley">📘 改查 Mabberley「${esc(query)}」→</button>
+              </div>
+            </div>`;
+        } else {
+          resultsHtml = `
+            ${exact ? `<div style="font-size:0.78rem; font-weight:700; color:var(--primary);">🎯 精準匹配：</div>${renderDictEntryCard(exact, { compact: true })}` : ''}
+            ${items.length ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-3); margin-top:${exact ? '4px' : '0'};">${exact ? '相關／同字首詞條' : `共找到 ${total} 個符合詞條`}（顯示前 ${items.length} 項）：</div>${items.map((e) => renderDictEntryCard(e, { compact: true })).join('')}` : ''}`;
+        }
       }
     } else if (curMode === 'latin') {
       const { exact, items, loreHits, total } = searchLatinEntries(latinDict, query, 18);
@@ -773,7 +950,7 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
       });
     });
 
-    body.querySelectorAll('[data-mab-local]').forEach((a) => {
+    body.querySelectorAll('[data-mab-local], [data-dict-nav]').forEach((a) => {
       a.addEventListener('click', () => dlg.close());
     });
   };
@@ -786,4 +963,224 @@ export async function openDictModal(initialQuery = '', { mode = 'en' } = {}) {
       if (query) inp.select();
     }
   }, 50);
+}
+
+// ---------------- v3.17.0: App-Wide Universal Chinese & English Plant Dictionary Lookup ----------------
+let _universalBound = false;
+let _zhTermSetCache = null;
+
+const BUILTIN_ZH_BOTANY_TERMS = [
+  '羽狀複葉', '二回羽狀', '三回羽狀', '掌狀複葉', '三出複葉', '單身複葉', '奇數羽狀', '偶數羽狀',
+  '羽狀深裂', '羽狀淺裂', '羽狀全裂', '孢子囊群', '假孢膜', '孢子囊', '孢子葉', '營養葉', '不定芽',
+  '根狀莖', '匍匐莖', '直立莖', '氣生根', '支柱根', '呼吸根', '葉狀柄', '托葉痕', '總狀花序', '圓錐花序',
+  '傘房花序', '傘形花序', '聚傘花序', '頭狀花序', '穗狀花序', '葇荑花序', '佛焰苞', '隱頭花序',
+  '星狀毛', '丁字毛', '糙伏毛', '長柔毛', '短柔毛', '硬毛', '腺毛', '鱗片', '白粉', '皮孔', '板根',
+  '孢膜', '囊群蓋', '托葉', '葉柄', '葉軸', '羽軸', '羽片', '小羽片', '裂片', '葉鞘', '葉舌', '葉耳',
+  '葉脈', '側脈', '網脈', '游離脈', '三出脈', '離基三出脈', '全緣', '鋸齒', '細鋸齒', '圓齒', '波狀',
+  '互生', '對生', '輪生', '叢生', '基生', '革質', '紙質', '膜質', '肉質', '草質', '無毛', '被毛',
+  '花萼', '萼片', '花冠', '花瓣', '花被', '雄蕊', '雌蕊', '子房', '花柱', '柱頭', '蜜腺', '苞片',
+  '漿果', '蒴果', '瘦果', '核果', '莢果', '蓇葖果', '翅果', '堅果', '穎果', '榕果', '聚花果', '聚合果',
+  '落葉', '常綠', '喬木', '灌木', '藤本', '草本', '著生', '附生', '岩生', '地生', '水生', '寄生', '腐生',
+  '雌雄同株', '雌雄異株', '雜性', '兩性花', '單性花', '宿存', '早落', '捲鬚', '皮刺', '枝刺', '乳汁',
+];
+
+function getZhBotanyTermSet() {
+  if (_zhTermSetCache && _zhTermSetCache.size > 200) return _zhTermSetCache;
+  const set = new Set(BUILTIN_ZH_BOTANY_TERMS);
+  for (const t of [...(state.traits || []), ...(state.indumentum || [])]) {
+    for (const part of String(t.zh || '').split(/[、，,／/\s（）()]+/)) {
+      const p = part.trim();
+      if (p.length >= 2 && p.length <= 6 && HAS_CJK_RE.test(p)) set.add(p);
+    }
+  }
+  for (const e of state.botanicalDict?.entries || []) {
+    if (!e.zh) continue;
+    for (const part of String(e.zh).split(/[、，,／/\s（）()]+/)) {
+      const p = part.trim();
+      if (p.length >= 2 && p.length <= 6 && HAS_CJK_RE.test(p)) set.add(p);
+    }
+  }
+  if (state.traits?.length) _zhTermSetCache = set;
+  return set;
+}
+
+function cleanSelectedTerm(raw) {
+  const s = String(raw || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.,;:!?()[\]{}<>「」『』【】《》〈〉、，。；：！？·•●○"'‘’“”—–\-\s]+/, '')
+    .replace(/[.,;:!?()[\]{}<>「」『』【】《》〈〉、，。；：！？·•●○"'‘’“”—–\-\s]+$/, '');
+  if (!s || s.length > 36 || s.includes('\n')) return '';
+  if (!/[A-Za-z\u4e00-\u9fff]/.test(s)) return '';
+  return s;
+}
+
+function extractCaretTerm(ev) {
+  let node = null;
+  let offset = 0;
+  if (document.caretPositionFromPoint) {
+    const pos = document.caretPositionFromPoint(ev.clientX, ev.clientY);
+    if (pos) { node = pos.offsetNode; offset = pos.offset; }
+  } else if (document.caretRangeFromPoint) {
+    const range = document.caretRangeFromPoint(ev.clientX, ev.clientY);
+    if (range) { node = range.startContainer; offset = range.startOffset; }
+  }
+  if (!node || node.nodeType !== Node.TEXT_NODE) return '';
+  const text = node.textContent || '';
+  if (!text) return '';
+
+  const ch = text[offset] || text[Math.max(0, offset - 1)] || '';
+  // 1) English / Latin word
+  if (/[A-Za-z\-]/.test(ch)) {
+    let s = offset;
+    let e = offset;
+    while (s > 0 && /[A-Za-z\-]/.test(text[s - 1])) s--;
+    while (e < text.length && /[A-Za-z\-]/.test(text[e])) e++;
+    const w = text.slice(s, e).replace(/^-+|-+$/g, '');
+    return w.length >= 2 ? w : '';
+  }
+
+  // 2) Chinese botanical term longest-match around caret
+  if (HAS_CJK_RE.test(ch)) {
+    const termSet = getZhBotanyTermSet();
+    for (let len = 5; len >= 2; len--) {
+      const minStart = Math.max(0, offset - len + 1);
+      const maxStart = Math.min(offset, text.length - len);
+      for (let st = minStart; st <= maxStart; st++) {
+        const cand = text.slice(st, st + len);
+        if (termSet.has(cand)) return cand;
+      }
+    }
+    // Check species/family/genus exact Chinese name spanning caret (2-5 chars)
+    for (let len = 5; len >= 2; len--) {
+      const minStart = Math.max(0, offset - len + 1);
+      const maxStart = Math.min(offset, text.length - len);
+      for (let st = minStart; st <= maxStart; st++) {
+        const cand = text.slice(st, st + len);
+        if (!/^[\u4e00-\u9fff]+$/.test(cand)) continue;
+        if (cand.endsWith('科') || cand.endsWith('屬') || cand.endsWith('蕨') || cand.endsWith('榕') || cand.endsWith('蘭')) {
+          return cand;
+        }
+      }
+    }
+    // Fallback: 2-char CJK span at caret
+    const s2 = Math.max(0, Math.min(offset, text.length - 2));
+    const fb = text.slice(s2, s2 + 2);
+    if (/^[\u4e00-\u9fff]{2}$/.test(fb)) return fb;
+  }
+  return '';
+}
+
+export function initUniversalDictLookup() {
+  if (_universalBound) return;
+  _universalBound = true;
+
+  let fab = null;
+  let selTerm = '';
+  let selTimer = null;
+
+  const hideFab = () => {
+    if (fab) {
+      fab.hidden = true;
+      fab.remove();
+    }
+    selTerm = '';
+  };
+
+  const showFabForSelection = () => {
+    if (!isVaultUnlocked()) { hideFab(); return; }
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) { hideFab(); return; }
+
+    const anchorEl = sel.anchorNode?.nodeType === Node.ELEMENT_NODE
+      ? sel.anchorNode
+      : sel.anchorNode?.parentElement;
+    if (!anchorEl) { hideFab(); return; }
+    // Never show over inputs, textareas, or inside the dictionary modal's own search input
+    if (anchorEl.closest('input, textarea, [contenteditable="true"], #dict-sel-fab, .map-shell')) {
+      hideFab();
+      return;
+    }
+
+    const clean = cleanSelectedTerm(sel.toString());
+    if (!clean) { hideFab(); return; }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) { hideFab(); return; }
+
+    selTerm = clean;
+    if (!fab) {
+      fab = document.createElement('button');
+      fab.type = 'button';
+      fab.id = 'dict-sel-fab';
+      fab.className = 'dict-sel-fab';
+      fab.addEventListener('mousedown', (e) => e.preventDefault());
+      fab.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const termToLookup = selTerm;
+        hideFab();
+        try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+        if (termToLookup) openDictModal(termToLookup, { autoDetect: true });
+      });
+    }
+
+    // Mount inside an open <dialog> if selection is inside a modal top-layer, else document.body
+    const openDialog = anchorEl.closest('dialog[open]');
+    const mountHost = openDialog || document.body;
+    if (fab.parentElement !== mountHost) mountHost.appendChild(fab);
+
+    const preview = clean.length > 14 ? `${clean.slice(0, 13)}…` : clean;
+    fab.textContent = `📖 查詞典「${preview}」`;
+    fab.hidden = false;
+
+    // Position cleanly above selection (or below if near top of viewport)
+    const fabW = Math.min(240, fab.offsetWidth || 160);
+    const left = Math.max(10, Math.min(window.innerWidth - fabW - 10, rect.left + rect.width / 2 - fabW / 2));
+    const top = rect.top > 56 ? rect.top - 40 : Math.min(window.innerHeight - 48, rect.bottom + 8);
+    fab.style.left = `${Math.round(left)}px`;
+    fab.style.top = `${Math.round(top)}px`;
+  };
+
+  const scheduleFab = () => {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(showFabForSelection, 110);
+  };
+
+  document.addEventListener('mouseup', scheduleFab);
+  document.addEventListener('touchend', scheduleFab, { passive: true });
+  document.addEventListener('selectionchange', () => {
+    const sel = window.getSelection?.();
+    if (!sel || sel.isCollapsed) hideFab();
+    else scheduleFab();
+  });
+  window.addEventListener('scroll', hideFab, { passive: true });
+  window.addEventListener('hashchange', hideFab);
+
+  // Trigger #2: Universal Double-Click lookup across ANY non-interactive text in the app
+  document.addEventListener('dblclick', (ev) => {
+    if (!isVaultUnlocked()) return;
+    if (ev.target.closest('a, button, input, textarea, select, label, canvas, .map-shell, #dict-sel-fab, #dict-dialog-input')) return;
+    // Skip if a view-specific English dblclick handler already handles it cleanly? No — deduplicate:
+    // if dict-dialog just opened, ignore duplicate; otherwise look up directly!
+    const sel = cleanSelectedTerm(window.getSelection?.()?.toString() || '');
+    const term = (sel && sel.length <= 28) ? sel : extractCaretTerm(ev);
+    if (!term) return;
+    hideFab();
+    openDictModal(term, { autoDetect: true });
+  });
+
+  // Trigger #3: Global Single-Tap Lookup when topbar '👆' (state.prefs.tapDict) is ON
+  document.addEventListener('click', (ev) => {
+    if (!isVaultUnlocked() || !state.prefs.tapDict) return;
+    if (ev.target.closest('a, button, input, textarea, select, label, summary, canvas, .map-shell, .topbar, .mobile-nav, .taxon-card, [data-open], [data-toggle-sec], #dict-sel-fab, #dict-dialog')) {
+      return;
+    }
+    const selStr = (window.getSelection?.()?.toString() || '').trim();
+    if (selStr) return; // User was dragging to select text
+    const term = extractCaretTerm(ev);
+    if (!term) return;
+    ev.stopPropagation();
+    openDictModal(term, { autoDetect: true });
+  });
 }

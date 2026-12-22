@@ -25,7 +25,7 @@ import { destroyMapView, renderMapView } from './views/mapView.js';
 import { renderStudyView } from './views/studyView.js';
 import { renderNotebookView } from './views/notebookView.js';
 import { renderFloatingCompareBar } from './compareModal.js';
-import { openDictModal } from './dictModal.js';
+import { initUniversalDictLookup, openDictModal } from './dictModal.js';
 
 const mainEl = document.getElementById('main-view');
 
@@ -37,11 +37,24 @@ function updateNavActive(tab) {
   });
 }
 
+function syncTapDictUi() {
+  const on = isVaultUnlocked() && !!state.prefs.tapDict;
+  document.body.classList.toggle('global-tap-dict', on);
+  const btn = document.getElementById('btn-tapdict-global');
+  if (btn) {
+    btn.classList.toggle('active', on);
+    btn.title = on
+      ? '全 App 單點查詞典：已開啟（點擊任何中英文植物詞即查，再按關閉）'
+      : '開／關全 App 單點查詞典（平時亦可反白選字或雙擊任何詞查詢）';
+  }
+}
+
 function syncVaultChrome() {
   const unlocked = isVaultUnlocked();
   document.querySelectorAll('[data-vault-only]').forEach((el) => {
     el.hidden = !unlocked;
   });
+  syncTapDictUi();
   const mLearn = document.getElementById('mnav-learn-link');
   if (mLearn) {
     mLearn.setAttribute('href', unlocked ? '#/glossary' : '#/study');
@@ -142,7 +155,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.16.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.17.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
@@ -157,7 +170,7 @@ function openSettingsDialog() {
         • 🌍 Kubitzki 15 冊《The Families and Genera of Vascular Plants》：涵蓋 ${vs.kubitzkiFamilies || 0} 科（香港 ${vs.kubitzkiHkFamilies || 0} 科 · ${vs.kubitzkiKeys || 0} 科英文分屬檢索表）及 ${vs.kubitzkiGenera || 0} 屬（香港 ${vs.kubitzkiHkGenera || 0} 屬）<br/>
         • 📘 Mabberley's Plant-Book (4th ed.)：${(vs.mabEntries || 0).toLocaleString()} 條世界科屬／異名／俗名 ＋ ${(vs.mabAuthors || 0).toLocaleString()} 位命名人縮寫 ＋ ${vs.mabAbbrevs || 0} 條縮寫<br/>
         • ✝️ 聖經植物詞典 (A Dictionary of Bible Plants)：${vs.biblePlants || 87} 種聖經植物原著考據、希伯來／希臘詞源與經文引用<br/>
-        • 🌱 植物課堂 (Botany for Gardeners)：${vs.botanyChapters || 12} 章 ${vs.botanySections || 90} 節英文植物學課程 ＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
+        • 🌱 植物課堂（${vs.botanyBooks || 6} 本教材）：${vs.botanyChapters || 29} 章 ${vs.botanySections || 188} 節（含 <em>Botany for Gardeners</em> · <em>Ferns: Lessons in Survival</em> 2025 [${vs.fernsSurvivalImages || 66} 幅圖版] · Edie 1978 · Bentham 1861 · 市政局樹皮 · 台灣蕨類導論）＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
         • 📜 The Hong Kong Naturalist (1930–1941)：${vs.hkNatIssues || 36} 期 ${vs.hkNatArticles || 443} 篇全文（${vs.hkNatBotanyArticles || 96} 篇植物 · 連結 ${vs.hkNatLinkedTaxa || 693} 個香港植物）<br/>
         • 🗺️ 香港郊野與官方樹木圖資（${vs.hkOutdoorLayers || 33} 個政府空間數據集）：${vs.hkHikingTrails || 168} 條遠足徑 · ${vs.hkTreeWalkPanels || 213} 塊樹木研習徑解說牌（${vs.hkTreeWalkSpecies || 88} 種） · ${vs.hkOvtTotal || 738} 棵古樹名木（${vs.hkOvtSpecies || 72} 種） · 🏞️ ${vs.hkDsdEcoRivers || 26} 條渠務署生態河道（雙向連結 ${vs.hkDsdEcoRiverSpecies || 783} 種河岸植物） · 🌊 ${(vs.hkDsdTreesTotal || 3255).toLocaleString()} 棵渠務署離線樹木 ＋ ${vs.hkCeddTreesTotal || 73} 棵土拓署樹木 · 🏝️ ${vs.hkMarineParks || 9} 個海岸公園 · ${(vs.hkDistancePosts || 1078).toLocaleString()} 支 UTM 標距柱 · 全港 ${vs.hkHabitatClasses || 16} 類離線生境地圖（${(vs.hkHabitatPolygons || 5614).toLocaleString()} 多邊形） · 聯網即查 438,471 棵官方樹庫<br/>
         • 📖 英文植物詞典：${(vs.dictTerms || 0).toLocaleString()} 詞（Kew · CSIRO · Botany Illustrated）<br/>
@@ -254,6 +267,20 @@ function openSettingsDialog() {
 }
 
 function bindGlobalChrome() {
+  document.getElementById('btn-tapdict-global')?.addEventListener('click', () => {
+    if (!isVaultUnlocked()) return;
+    state.prefs.tapDict = !state.prefs.tapDict;
+    saveLocal();
+    syncTapDictUi();
+    showToast(
+      state.prefs.tapDict
+        ? '👆 全 App 單點查詞已開啟：點按頁面任何中英文植物詞即可查字典！'
+        : '已關閉全 App 單點查詞（仍可隨時反白選字或雙擊查詞）',
+      2400
+    );
+    window.dispatchEvent(new CustomEvent('flora:tapdict-changed'));
+  });
+
   document.getElementById('btn-dict-global')?.addEventListener('click', () => {
     if (!isVaultUnlocked()) return;
     openDictModal('');
@@ -294,6 +321,10 @@ function bindGlobalChrome() {
     syncVaultChrome();
     renderCurrentRoute();
   });
+  window.addEventListener('flora:tapdict-changed', () => {
+    syncTapDictUi();
+  });
+  initUniversalDictLookup();
 }
 
 async function bootstrap() {
