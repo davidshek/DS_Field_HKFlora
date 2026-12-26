@@ -10,6 +10,8 @@ import {
   getAllTagStats,
   getApg4Map,
   getEffectivePhotoRecord,
+  getInsectById,
+  getInsectHostTaxa,
   getTaxonTags,
   isBookmarked,
   isInCompare,
@@ -17,6 +19,7 @@ import {
   isSeen,
   PHOTO_SHOTS,
   saveLocal,
+  searchInsects,
   state,
   taxonDisplayZh,
   toggleCompare,
@@ -38,6 +41,9 @@ const ui = {
   knownOnly: false,
   poisonOnly: false,
   herbOnly: false,
+  hostOnly: false,
+  butterflyOnly: false,
+  insectId: null,    // v3.18.0: Reverse lookup host plants for a specific AFCD insect ID (vault-only)
   classicBook: '',   // '' | 'any' | '1861' | '1912' | '1978' (v3.13.0, vault-only)
   flowerMonth: 0,    // 0 = all, 1..12
   fruitMonth: 0,     // 0 = all, 1..12
@@ -107,6 +113,32 @@ export async function renderBrowseView(root, params) {
       ui.rank = 'species';
       ui.twFernOnly = true;
     }
+    if (params.get('host') === '1' && isVaultUnlocked()) {
+      if (ui.rank === 'apg4' || ui.rank === 'family') ui.rank = 'species';
+      ui.hostOnly = true;
+      ui.butterflyOnly = false;
+      ui.insectId = null;
+      ui.query = '';
+      ui.apgFilter = '';
+    }
+    if (params.get('butterfly') === '1' && isVaultUnlocked()) {
+      ui.rank = 'species';
+      ui.butterflyOnly = true;
+      ui.hostOnly = false;
+      ui.insectId = null;
+      ui.query = '';
+      ui.apgFilter = '';
+    }
+    if (params.get('insect') != null && params.get('insect') !== '' && isVaultUnlocked()) {
+      const iid = Number(params.get('insect'));
+      if (Number.isInteger(iid) && iid >= 0 && getInsectById(iid)) {
+        ui.insectId = iid;
+        ui.query = '';
+        ui.apgFilter = '';
+        const ht = getInsectHostTaxa(iid);
+        ui.rank = ht.species.length ? 'species' : (ht.genera.length ? 'genus' : 'species');
+      }
+    }
     if (params.get('classic') && isVaultUnlocked()) {
       const c = params.get('classic').trim();
       if (['any', '1861', '1912', '1978'].includes(c)) ui.classicBook = c;
@@ -152,7 +184,9 @@ export async function renderBrowseView(root, params) {
         <input id="browse-search" class="search-input" type="search" value="${esc(ui.query)}"
           placeholder="${ui.rank === 'apg4'
             ? '搜尋香港舊科名（FOHK）、國際 APG IV／PPG I 科名或代表屬… 例如：大戟科、葉下珠科、Callicarpa、五列木科'
-            : '搜尋中文名（繁／簡皆可）、學名、APG IV 科名或 #自訂標籤… 例如：台灣相思、Ficus、葉下珠科、#紅樹林'}" />
+            : (unlocked
+              ? '搜尋植物名、學名、APG IV 科名、#自訂標籤，或輸入香港昆蟲名反查寄主植物… 例如：台灣相思、玉帶鳳蝶、綿蚜、#寄主植物'
+              : '搜尋中文名（繁／簡皆可）、學名、APG IV 科名或 #自訂標籤… 例如：台灣相思、Ficus、葉下珠科、#紅樹林')}" />
         ${ui.query ? `<button type="button" id="browse-clear" class="search-clear" title="清除">×</button>` : ''}
       </div>
 
@@ -179,12 +213,15 @@ export async function renderBrowseView(root, params) {
           <button type="button" class="pill ${state.prefs.hkOnly ? 'active' : ''}" data-filter="hkOnly" title="${isVaultUnlocked() ? '關閉可瀏覽深圳物種及全國維管植物科屬' : '關閉可瀏覽深圳鄰近參考物種'}">${state.prefs.hkOnly ? '只看香港植物' : (isVaultUnlocked() && ui.rank !== 'species' ? '顯示港深＋全國科屬' : '顯示港深全部')}</button>
           ${ui.rank === 'family' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大科（附口訣／特徵歌 · ${coreFamCount}）</button>` : ''}
           ${ui.rank === 'genus' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大屬（附野外口訣 · ${coreGenCount}）</button>` : ''}
+          ${ui.rank === 'genus' && unlocked ? `<button type="button" class="pill ${ui.hostOnly ? 'active' : ''}" data-filter="host" title="AFCD《香港昆蟲名錄（2025）》記載有屬級（Genus sp.）昆蟲寄主紀錄的屬">🐛 寄主植物 (${state.genera.filter((g) => g.hasInsect).length})</button>` : ''}
           ${ui.rank === 'species' ? `
             <button type="button" class="pill ${ui.native === '原生' ? 'active' : ''}" data-filter="native">原生植物</button>
             <button type="button" class="pill ${ui.protectedOnly ? 'active' : ''}" data-filter="protected">⚖️ 法例保護 (Cap 96/586)</button>
             <button type="button" class="pill ${ui.fernOnly ? 'active' : ''}" data-filter="fern">🌿 蕨類</button>
             ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.twFernOnly ? 'active' : ''}" data-filter="twfern" title="郭城孟《台灣蕨類圖鑑 1–2 冊》全收錄（含香港共有＋台灣特有種）">🇹🇼 台灣蕨類 (${state.species.filter((s) => s.hasTwFern).length})</button>` : ''}
             <button type="button" class="pill ${ui.knownOnly ? 'active' : ''}" data-filter="known">🎓 已認得</button>
+            ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.hostOnly ? 'active' : ''}" data-filter="host" title="AFCD《香港昆蟲名錄（2025）》記載有香港昆蟲寄主的植物">🐛 寄主植物 (${state.species.filter((s) => s.hasInsect).length})</button>` : ''}
+            ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.butterflyOnly ? 'active' : ''}" data-filter="butterfly" title="AFCD《香港昆蟲名錄（2025）》記載的香港蝴蝶幼蟲寄主植物">🦋 蝴蝶寄主 (${state.species.filter((s) => s.hasButterfly).length})</button>` : ''}
             ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.poisonOnly ? 'active' : ''}" data-filter="poison">☠️ 有毒植物 (${state.species.filter((s) => s.isPoison).length})</button>` : ''}
             ${isVaultUnlocked() ? `<button type="button" class="pill ${ui.herbOnly ? 'active' : ''}" data-filter="herb">🌿 香港中草藥 (${state.species.filter((s) => s.isHerb).length})</button>` : ''}
             <button type="button" class="pill ${ui.flowerMonth === curMonth ? 'active' : ''}" data-filter="curFlowerMonth">🌸 本月開花 (${curMonth}月)</button>
@@ -291,6 +328,8 @@ export async function renderBrowseView(root, params) {
     else if (f === 'fern') ui.fernOnly = !ui.fernOnly;
     else if (f === 'twfern') ui.twFernOnly = !ui.twFernOnly;
     else if (f === 'known') ui.knownOnly = !ui.knownOnly;
+    else if (f === 'host') ui.hostOnly = !ui.hostOnly;
+    else if (f === 'butterfly') ui.butterflyOnly = !ui.butterflyOnly;
     else if (f === 'poison') ui.poisonOnly = !ui.poisonOnly;
     else if (f === 'herb') ui.herbOnly = !ui.herbOnly;
     else if (f === 'cls_any') ui.classicBook = ui.classicBook === 'any' ? '' : 'any';
@@ -463,6 +502,8 @@ function renderResults(root) {
     }
     if (queryTagTokens.length) {
       const normTags = itemTags.map((t) => normalizeSearch(t));
+      if (isVaultUnlocked() && item.hasInsect) normTags.push(normalizeSearch('寄主植物'));
+      if (isVaultUnlocked() && item.hasButterfly) normTags.push(normalizeSearch('蝴蝶寄主'));
       if (!queryTagTokens.every((qt) => normTags.some((nt) => nt.includes(qt)))) return false;
     }
     if (terms.length) {
@@ -471,6 +512,73 @@ function renderResults(root) {
     }
     return true;
   };
+
+  const unlockedNow = isVaultUnlocked();
+  let insectBannerHtml = '';
+  let lockedInsectHostData = null;
+
+  if (unlockedNow && ui.insectId != null) {
+    const insObj = getInsectById(ui.insectId);
+    if (insObj) {
+      lockedInsectHostData = getInsectHostTaxa(ui.insectId);
+      const spCnt = lockedInsectHostData.species.length;
+      const genCnt = lockedInsectHostData.genera.length;
+      const enemies = insObj.enemies || [];
+      insectBannerHtml = `
+        <div class="card insect-reverse-card" id="browse-insect-lock-card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px;">
+            <div>
+              <div style="font-size:0.78rem; font-weight:700; color:#B45309;">${insObj.bf ? '🦋 香港蝴蝶寄主植物反查' : '🐛 香港昆蟲寄主植物反查'}（AFCD 2025）</div>
+              <div style="font-size:1.05rem; font-weight:800; color:var(--ink); margin-top:2px;">
+                ${esc(insObj.zh || insObj.sci)}
+                ${insObj.zh ? `<span class="sci-name" style="font-weight:500; font-size:0.9rem; color:var(--ink-2); margin-left:6px;">${esc(insObj.sci)}</span>` : ''}
+              </div>
+              <div style="font-size:0.8rem; color:var(--ink-3); margin-top:2px;">
+                ${insObj.en ? `${esc(insObj.en)} · ` : ''}${esc(insObj.ordZh || insObj.ord)}${insObj.famZh || insObj.fam ? ` · ${esc(insObj.famZh || '')} ${esc(insObj.fam || '')}` : ''}
+              </div>
+            </div>
+            <div class="pill-bar" style="gap:6px;">
+              ${spCnt > 0 ? `<button type="button" class="btn btn-sm ${ui.rank === 'species' ? 'btn-primary' : 'btn-soft'}" data-ins-rank="species">寄主物種 (${spCnt})</button>` : ''}
+              ${genCnt > 0 ? `<button type="button" class="btn btn-sm ${ui.rank === 'genus' ? 'btn-primary' : 'btn-soft'}" data-ins-rank="genus">屬級紀錄 Genus sp. (${genCnt})</button>` : ''}
+              <button type="button" class="btn btn-sm" id="btn-clear-insect-lock">× 清除昆蟲篩選</button>
+            </div>
+          </div>
+          ${enemies.length ? `
+            <details style="margin-top:8px; font-size:0.8rem;">
+              <summary style="cursor:pointer; font-weight:700; color:#15803D;">🛡️ 查看此昆蟲的已知天敵（共 ${enemies.length} 種 · AFCD 天敵名錄）</summary>
+              <div class="insect-enemies-box" style="margin-top:6px;">
+                ${enemies.map((e) => `
+                  <div><strong>${esc(e.zh || e.sci)}</strong>${e.zh ? ` <span class="sci-name">${esc(e.sci)}</span>` : ''}${e.en ? ` (${esc(e.en)})` : ''} <span class="badge badge-sz" style="font-size:0.7rem;">${esc(e.famZh || e.fam || e.ordZh)}</span></div>
+                `).join('')}
+              </div>
+            </details>
+          ` : ''}
+        </div>
+      `;
+    } else {
+      ui.insectId = null;
+    }
+  } else if (unlockedNow && plainTokens.length) {
+    const insHits = searchInsects(plainTokens.join(' '), 12);
+    if (insHits.length) {
+      insectBannerHtml = `
+        <div class="card insect-reverse-card" id="browse-insect-suggest-card">
+          <div style="font-size:0.82rem; font-weight:700; color:#B45309; margin-bottom:7px;">
+            🦋 昆蟲寄主反查命中（共 ${insHits.length}${insHits.length >= 12 ? '+' : ''} 種香港昆蟲 · 點選查看佢食邊啲香港植物）：
+          </div>
+          <div class="pill-bar" style="gap:6px;">
+            ${insHits.map((x) => `
+              <button type="button" class="insect-reverse-chip" data-pick-insect="${x.id}">
+                <span>${x.bf ? '🦋' : '🐛'} <strong>${esc(x.zh || x.sci)}</strong></span>
+                ${x.zh ? `<span class="sci-name" style="font-size:0.74rem; color:var(--ink-3);">${esc(x.sci)}</span>` : ''}
+                <span class="badge badge-host" style="font-size:0.7rem;">${x.totalHosts} 寄主</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+  }
 
   let crossRankHtml = '';
   if (terms.length && ui.rank === 'species' && !ui.apgFilter) {
@@ -514,26 +622,31 @@ function renderResults(root) {
     });
     if (ui.coreOnly) items = [...items].sort((a, b) => b.sCnt - a.sCnt);
   } else if (ui.rank === 'genus') {
-    items = state.genera.filter((g) => {
-      if (hkOnly && !g.hk) return false;
+    const genPool = lockedInsectHostData ? lockedInsectHostData.genera : state.genera;
+    items = genPool.filter((g) => {
+      if (hkOnly && !g.hk && !lockedInsectHostData) return false;
       if (ui.src === 'both' && g.src !== 'both') return false;
       if (ui.coreOnly && !g.core) return false;
+      if (ui.hostOnly && (!unlockedNow || !g.hasInsect)) return false;
       if (!matchesClassic(g)) return false;
       if (!matchesItemTagsAndTerms('genus', g)) return false;
       return true;
     });
     if (ui.coreOnly) items = [...items].sort((a, b) => b.sCnt - a.sCnt);
   } else {
-    items = state.species.filter((s) => {
-      if (hkOnly && !s.hk && !ui.twFernOnly) return false;
+    const spPool = lockedInsectHostData ? lockedInsectHostData.species : state.species;
+    items = spPool.filter((s) => {
+      if (hkOnly && !s.hk && !ui.twFernOnly && !lockedInsectHostData) return false;
       if (ui.src === 'both' && s.src !== 'both') return false;
       if (ui.native !== 'all' && s.nat !== ui.native) return false;
       if (ui.protectedOnly && !s.c96 && !s.c586) return false;
       if (ui.fernOnly && !s.fern) return false;
-      if (ui.twFernOnly && (!isVaultUnlocked() || !s.hasTwFern)) return false;
+      if (ui.twFernOnly && (!unlockedNow || !s.hasTwFern)) return false;
       if (ui.knownOnly && !isKnown(s.id)) return false;
-      if (ui.poisonOnly && (!isVaultUnlocked() || !s.isPoison)) return false;
-      if (ui.herbOnly && (!isVaultUnlocked() || !s.isHerb)) return false;
+      if (ui.hostOnly && (!unlockedNow || !s.hasInsect)) return false;
+      if (ui.butterflyOnly && (!unlockedNow || !s.hasButterfly)) return false;
+      if (ui.poisonOnly && (!unlockedNow || !s.isPoison)) return false;
+      if (ui.herbOnly && (!unlockedNow || !s.isHerb)) return false;
       if (!matchesClassic(s)) return false;
       if (ui.flowerMonth && !(s.fl && s.fl.includes(ui.flowerMonth))) return false;
       if (ui.fruitMonth && !(s.fr && s.fr.includes(ui.fruitMonth))) return false;
@@ -553,7 +666,9 @@ function renderResults(root) {
     const clsMap = { any: '🏛️ 經典三書 (1861/1912/1978)', '1861': '📜 Bentham (1861)', '1912': '📜 Dunn & Tutcher (1912)', '1978': '🌿 Edie Ferns (1978)' };
     activeDesc.push(clsMap[ui.classicBook] || ui.classicBook);
   }
-  if (isVaultUnlocked() && ui.poisonOnly) activeDesc.push('☠️ 有毒植物');
+  if (unlockedNow && ui.hostOnly) activeDesc.push('🐛 寄主植物');
+  if (unlockedNow && ui.butterflyOnly) activeDesc.push('🦋 蝴蝶寄主');
+  if (unlockedNow && ui.poisonOnly) activeDesc.push('☠️ 有毒植物');
   if (isVaultUnlocked() && ui.herbOnly) activeDesc.push('🌿 香港中草藥');
   if (ui.flowerMonth) activeDesc.push(`🌸 ${ui.flowerMonth}月開花`);
   if (ui.fruitMonth) activeDesc.push(`🍒 ${ui.fruitMonth}月結果`);
@@ -562,7 +677,8 @@ function renderResults(root) {
   metaEl.innerHTML = `<span>共搵到 <strong>${items.length}</strong> 個${scopeLabel}${rankLabel}</span>${activeDesc.length ? `<span>· ${esc(activeDesc.join(' ＋ '))}</span>` : ''}${terms.length || queryTagTokens.length ? `<span>· 關鍵詞：「${esc(ui.query)}」</span>` : ''}`;
 
   if (!items.length) {
-    boxEl.innerHTML = crossRankHtml + `<div class="empty-state">搵唔到符合條件嘅植物。試下簡化搜尋關鍵詞或放寬篩選條件。</div>`;
+    boxEl.innerHTML = insectBannerHtml + crossRankHtml + `<div class="empty-state">${insectBannerHtml ? '上面已搵到同名香港昆蟲，點擊膠囊即可查看其寄主植物；或嘗試簡化植物搜尋關鍵詞。' : '搵唔到符合條件嘅植物。試下簡化搜尋關鍵詞或放寬篩選條件。'}</div>`;
+    wireBrowseInsectBanner(root, boxEl);
     return;
   }
 
@@ -635,6 +751,8 @@ function renderResults(root) {
             ${item.core ? `<span class="badge badge-direct">★ 重點大屬</span>` : ''}
             ${item.hasKey ? `<span class="badge badge-both">檢索表</span>` : ''}
             ${unlocked && item.hasCnFlora ? `<span class="badge badge-native" title="收錄於中國維管植物三部權威專著">📚 科屬誌</span>` : ''}
+            ${unlocked && item.hasInsect ? `<span class="badge badge-host" title="AFCD 2025 記載 ${item.hasInsect} 種屬級（Genus sp.）香港昆蟲">🐛 寄主植物 (${item.hasInsect})</span>` : ''}
+            ${unlocked && item.hasButterfly ? `<span class="badge badge-butterfly" title="AFCD 2025 記載 ${item.hasButterfly} 種香港蝴蝶幼蟲寄主">🦋 蝴蝶寄主 (${item.hasButterfly})</span>` : ''}
             ${clsBadges}
             ${cardTags}
             <button type="button" class="btn btn-sm" style="margin-left:auto; min-height:24px; padding:1px 8px; font-size:0.74rem;" data-browse-tag="genus|${item.id}">🏷️ +Tag</button>
@@ -670,6 +788,8 @@ function renderResults(root) {
           ${unlocked && item.isFungus ? `<span class="badge badge-poison">🍄 本地毒菇</span>` : (unlocked && item.isPoison ? `<span class="badge badge-poison" title="收錄於醫管局《香港有毒植物圖鑑》">☠️ 有毒</span>` : '')}
           ${unlocked && item.isHerb ? `<span class="badge badge-herb" title="收錄於《香港中草藥》第 1–8 冊">🌿 中草藥</span>` : ''}
           ${unlocked && item.hasHkTree && item.src !== 'hktree' ? `<span class="badge badge-native" title="收錄於《香港觀賞樹木彙編》">🌳 觀賞樹木</span>` : ''}
+          ${unlocked && item.hasInsect ? `<span class="badge badge-host" title="AFCD 2025 記載 ${item.hasInsect} 種相關香港昆蟲">🐛 寄主植物 (${item.hasInsect})</span>` : ''}
+          ${unlocked && item.hasButterfly ? `<span class="badge badge-butterfly" title="AFCD 2025 記載 ${item.hasButterfly} 種香港蝴蝶幼蟲寄主">🦋 蝴蝶寄主 (${item.hasButterfly})</span>` : ''}
           ${clsBadges}
           ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
           ${pr.hasAny ? `<span class="badge badge-native">📷 ${pr.shots.length}/${PHOTO_SHOTS.length}</span>` : ''}
@@ -684,6 +804,7 @@ function renderResults(root) {
   }).join('');
 
   boxEl.innerHTML = `
+    ${insectBannerHtml}
     ${crossRankHtml}
     <div class="taxon-grid">${cardsHtml}</div>
     ${items.length > ui.limit ? `
@@ -691,6 +812,8 @@ function renderResults(root) {
         <button type="button" id="btn-load-more" class="btn btn-soft">載入更多（剩餘 ${items.length - ui.limit} 筆）</button>
       </div>` : ''}
   `;
+
+  wireBrowseInsectBanner(root, boxEl);
 
   boxEl.querySelectorAll('[data-open]').forEach((el) => {
     el.addEventListener('click', (e) => {
@@ -724,5 +847,33 @@ function renderResults(root) {
   boxEl.querySelector('#btn-load-more')?.addEventListener('click', () => {
     ui.limit += 80;
     renderResults(root);
+  });
+}
+
+function wireBrowseInsectBanner(root, boxEl) {
+  boxEl.querySelectorAll('[data-pick-insect]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const iid = Number(btn.dataset.pickInsect);
+      if (!Number.isInteger(iid)) return;
+      ui.insectId = iid;
+      ui.query = '';
+      ui.apgFilter = '';
+      ui.limit = 60;
+      const ht = getInsectHostTaxa(iid);
+      ui.rank = ht.species.length ? 'species' : (ht.genera.length ? 'genus' : 'species');
+      renderBrowseView(root);
+    });
+  });
+  boxEl.querySelector('#btn-clear-insect-lock')?.addEventListener('click', () => {
+    ui.insectId = null;
+    ui.limit = 60;
+    renderBrowseView(root);
+  });
+  boxEl.querySelectorAll('[data-ins-rank]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.rank = btn.dataset.insRank;
+      ui.limit = 60;
+      renderBrowseView(root);
+    });
   });
 }

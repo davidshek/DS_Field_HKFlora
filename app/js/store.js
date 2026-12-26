@@ -76,6 +76,9 @@ export const state = {
   vaultCnFlora: null,
   vaultTwFerns: null,
   twFernDrawings: null,
+  vaultHkInsects: null,
+  hkInsectHostMap: null,
+  hkInsectSearchIdx: null,
   vaultStats: null,
   speciesChunks: new Map(),
 
@@ -1207,6 +1210,91 @@ export async function loadAndApplyKfbgVault() {
     } catch (_) {}
   }
 
+  // 5F. Decrypt & merge AFCD 《香港昆蟲名錄（第二版，2025）》植物×昆蟲寄主與天敵鏈 (vault_hk_insects.enc, v3.18.0)
+  if (!state.vaultHkInsects) {
+    try {
+      const ins = await decryptVaultAsset('./data/vault_hk_insects.enc');
+      if (ins && Array.isArray(ins.insects)) {
+        state.vaultHkInsects = ins;
+        const hostMap = new Map();
+        const ensureHost = (iid) => {
+          let h = hostMap.get(iid);
+          if (!h) {
+            h = { spIds: [], genIds: [], stSpIds: [], stGenIds: [] };
+            hostMap.set(iid, h);
+          }
+          return h;
+        };
+
+        for (const [sid, rec] of Object.entries(ins.speciesHosts || {})) {
+          const sp = state.spById.get(sid);
+          const liveIds = rec.h || [];
+          const stPairs = rec.st || [];
+          const uniq = new Set(liveIds);
+          for (const [iid] of stPairs) uniq.add(iid);
+          if (sp && uniq.size) {
+            sp.hasInsect = uniq.size;
+            if (rec.b) sp.hasButterfly = rec.b;
+            const extraTag = rec.b ? ' 寄主植物 蝴蝶寄主' : ' 寄主植物';
+            sp._q = `${sp._q} ${normalizeSearch(extraTag)}`;
+          }
+          for (const iid of liveIds) ensureHost(iid).spIds.push(sid);
+          for (const [iid] of stPairs) ensureHost(iid).stSpIds.push(sid);
+        }
+
+        for (const [gid, rec] of Object.entries(ins.genusHosts || {})) {
+          const gen = state.genById.get(gid);
+          const liveIds = rec.sp || [];
+          const stPairs = rec.st || [];
+          const uniq = new Set(liveIds);
+          for (const [iid] of stPairs) uniq.add(iid);
+          if (gen && uniq.size) {
+            gen.hasInsect = uniq.size;
+            if (rec.b) gen.hasButterfly = rec.b;
+            const extraTag = rec.b ? ' 寄主植物 蝴蝶寄主' : ' 寄主植物';
+            gen._q = `${gen._q} ${normalizeSearch(extraTag)}`;
+          }
+          for (const iid of liveIds) ensureHost(iid).genIds.push(gid);
+          for (const [iid] of stPairs) ensureHost(iid).stGenIds.push(gid);
+        }
+
+        state.hkInsectHostMap = hostMap;
+        const ordMap = ins.orders || {};
+        state.hkInsectSearchIdx = ins.insects.map((row, iid) => {
+          const [sci, zh, en, ord, fam, famZh, bf] = row;
+          const ordInfo = ordMap[ord] || ['', ''];
+          const h = hostMap.get(iid);
+          const spSet = new Set([...(h?.spIds || []), ...(h?.stSpIds || [])]);
+          const genSet = new Set([...(h?.genIds || []), ...(h?.stGenIds || [])]);
+          return {
+            id: iid,
+            sci,
+            zh,
+            en,
+            ord,
+            fam,
+            famZh,
+            bf: !!bf,
+            hostSpCnt: spSet.size,
+            hostGenCnt: genSet.size,
+            totalHosts: spSet.size + genSet.size,
+            _q: normalizeSearch(`${zh} ${sci} ${en} ${famZh} ${fam} ${ordInfo[0]} ${ordInfo[1]} ${bf ? '蝴蝶 butterfly' : ''}`),
+          };
+        });
+
+        if (state.vaultStats && ins.stats) {
+          state.vaultStats.hkInsectsSpecies = ins.stats.matchedSpecies || 0;
+          state.vaultStats.hkInsectsGenera = ins.stats.matchedGenera || 0;
+          state.vaultStats.hkInsectsButterflies = ins.stats.butterflyHostSpecies || 0;
+          state.vaultStats.hkInsectsUnique = ins.stats.uniqueInsects || 0;
+          state.vaultStats.hkInsectsUniqueBf = ins.stats.uniqueButterflies || 0;
+          state.vaultStats.hkInsectsEnemies = ins.stats.uniqueEnemies || 0;
+          state.vaultStats.hkInsectsStoredSpp = ins.stats.storedProductSpecies || 0;
+        }
+      }
+    } catch (_) {}
+  }
+
   // 6. Overlay already-loaded lazy caches if user unlocked mid-session
   if (state.familiesDetail && kfbg.familiesDetail) {
     Object.assign(state.familiesDetail, kfbg.familiesDetail);
@@ -1369,6 +1457,159 @@ export async function getTwFernDrawing(drawKey) {
     await _twDrawingsPromise;
   }
   return state.twFernDrawings?.[drawKey] || '';
+}
+
+/** v3.18.0: AFCD Checklist of Insects of Hong Kong 2nd Ed. (2025) helpers */
+export function getInsectById(iid) {
+  if (!isVaultUnlocked() || !state.vaultHkInsects) return null;
+  const row = state.vaultHkInsects.insects?.[iid];
+  if (!row) return null;
+  const [sci, zh, en, ord, fam, famZh, bf, auth, enemyIds] = row;
+  const ordInfo = state.vaultHkInsects.orders?.[ord] || [ord || '', ord || ''];
+  const enemiesArr = state.vaultHkInsects.enemies || [];
+  const enemies = Array.isArray(enemyIds)
+    ? enemyIds
+        .map((eid) => {
+          const er = enemiesArr[eid];
+          if (!er) return null;
+          const eOrd = state.vaultHkInsects.orders?.[er[3]] || [er[3] || '', er[3] || ''];
+          return {
+            id: eid,
+            sci: er[0],
+            zh: er[1],
+            en: er[2],
+            ord: er[3],
+            ordEn: eOrd[0],
+            ordZh: eOrd[1],
+            fam: er[4],
+            famZh: er[5],
+          };
+        })
+        .filter(Boolean)
+    : [];
+  return {
+    id: iid,
+    sci,
+    zh,
+    en,
+    ord,
+    ordEn: ordInfo[0] || ord || '',
+    ordZh: ordInfo[1] || ord || '',
+    fam,
+    famZh,
+    bf: !!bf,
+    auth: auth || '',
+    enemies,
+  };
+}
+
+export function getTaxonInsectInfo(rank, id) {
+  if (!isVaultUnlocked() || !state.vaultHkInsects || !id) return null;
+  const ins = state.vaultHkInsects;
+
+  if (rank === 'species') {
+    const rec = ins.speciesHosts?.[id] || null;
+    const sp = state.spById.get(id);
+    const gid = sp?.gid || '';
+    const genRec = gid ? ins.genusHosts?.[gid] : null;
+    const genObj = gid ? state.genById.get(gid) : null;
+    const genUniq = new Set([...(genRec?.sp || []), ...((genRec?.st || []).map((x) => x[0]))]);
+    if (!rec && !genUniq.size) return null;
+
+    const live = (rec?.h || []).map((iid) => getInsectById(iid)).filter(Boolean);
+    const stored = (rec?.st || [])
+      .map(([iid, part]) => {
+        const obj = getInsectById(iid);
+        return obj ? { ...obj, part: part || '' } : null;
+      })
+      .filter(Boolean);
+    const butterflies = live.filter((x) => x.bf);
+    const uniqIds = new Set([...live.map((x) => x.id), ...stored.map((x) => x.id)]);
+    return {
+      rank: 'species',
+      hasDirect: uniqIds.size > 0,
+      totalDirect: uniqIds.size,
+      live,
+      butterflies,
+      stored,
+      genusId: gid,
+      genusSci: genObj?.sci || '',
+      genusZh: genObj ? taxonDisplayZh(genObj) : '',
+      genusSpCount: genUniq.size,
+      genusBfCount: genRec?.b || 0,
+    };
+  }
+
+  if (rank === 'genus') {
+    const rec = ins.genusHosts?.[id] || null;
+    const childSps = state.species.filter((s) => s.gid === id && s.hasInsect);
+    const childBfSps = childSps.filter((s) => s.hasButterfly);
+    if (!rec && !childSps.length) return null;
+
+    const live = (rec?.sp || []).map((iid) => getInsectById(iid)).filter(Boolean);
+    const stored = (rec?.st || [])
+      .map(([iid, part]) => {
+        const obj = getInsectById(iid);
+        return obj ? { ...obj, part: part || '' } : null;
+      })
+      .filter(Boolean);
+    const butterflies = live.filter((x) => x.bf);
+    const uniqIds = new Set([...live.map((x) => x.id), ...stored.map((x) => x.id)]);
+    return {
+      rank: 'genus',
+      hasDirect: uniqIds.size > 0,
+      totalDirect: uniqIds.size,
+      live,
+      butterflies,
+      stored,
+      childSpCount: childSps.length,
+      childBfSpCount: childBfSps.length,
+    };
+  }
+
+  return null;
+}
+
+export function searchInsects(query, limit = 14) {
+  if (!isVaultUnlocked() || !state.hkInsectSearchIdx || !query) return [];
+  const qNorm = normalizeSearch(query);
+  const terms = qNorm.split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  // Require at least 2 chars for ASCII-only queries to avoid noisy single-letter matches
+  if (terms.length === 1 && /^[a-z0-9]+$/i.test(terms[0]) && terms[0].length < 2) return [];
+
+  const scored = [];
+  for (const item of state.hkInsectSearchIdx) {
+    if (!item.totalHosts) continue;
+    if (!terms.every((t) => item._q.includes(t))) continue;
+    let score = item.totalHosts;
+    if (item.bf) score += 120;
+    const zhNorm = normalizeSearch(item.zh || '');
+    const sciNorm = (item.sci || '').toLowerCase();
+    if (zhNorm === qNorm || sciNorm === qNorm) score += 2000;
+    else if (zhNorm.startsWith(qNorm) || sciNorm.startsWith(qNorm)) score += 400;
+    scored.push({ item, score });
+  }
+  scored.sort((a, b) => b.score - a.score || a.item.sci.localeCompare(b.item.sci));
+  return scored.slice(0, limit).map((x) => x.item);
+}
+
+export function getInsectHostTaxa(iid) {
+  if (!isVaultUnlocked() || !state.hkInsectHostMap) return { species: [], genera: [], stSpSet: new Set(), stGenSet: new Set() };
+  const h = state.hkInsectHostMap.get(Number(iid));
+  if (!h) return { species: [], genera: [], stSpSet: new Set(), stGenSet: new Set() };
+  const spIdSet = new Set([...h.spIds, ...h.stSpIds]);
+  const genIdSet = new Set([...h.genIds, ...h.stGenIds]);
+  const species = [...spIdSet].map((sid) => state.spById.get(sid)).filter(Boolean);
+  const genera = [...genIdSet].map((gid) => state.genById.get(gid)).filter(Boolean);
+  species.sort((a, b) => (b.hk - a.hk) || (a.sci || '').localeCompare(b.sci || ''));
+  genera.sort((a, b) => (b.hk - a.hk) || (a.sci || '').localeCompare(b.sci || ''));
+  return {
+    species,
+    genera,
+    stSpSet: new Set(h.stSpIds),
+    stGenSet: new Set(h.stGenIds),
+  };
 }
 
 /**

@@ -5,6 +5,22 @@
 
 ---
 
+## v3.18.0 (2026-12-26) — Phase 22：整合 AFCD《香港昆蟲名錄（第二版，2025）》植物×昆蟲寄主生態與三級營養鏈 × 「🐛 寄主植物」與「🦋 蝴蝶寄主」標記 × 昆蟲反查寄主植物
+### 新增與優化
+1. **解析並封裝 AFCD《香港昆蟲名錄（第二版，2025）》Part 2 全部植物相關生態資料至獨立進階加密金庫**（`scripts/hk_insects_parser.py`、`scripts/build_data.py` → `app/data/vault_hk_insects.enc`，僅 **186.3 KB**）：
+   - 整合 ① **`part2_plant_hosts.csv`**（活體寄主植物×食植昆蟲）、② **`part2_stored_products.csv`**（過濾出植物類儲藏製品／乾根／種子／木材／煙葉等）、③ **`part2_natural_enemies.csv`**（三級營養鏈天敵連結），並以 `taxonomic_list.csv` 自動補齊所有昆蟲目中英文全名；嚴格略過純脊椎動物寄生蟲的 `part2_vertebrate_parasites.csv`（0 條植物紀錄）。
+   - 採嚴格 **「種歸種、屬歸屬」** 配對原則：精準配對 **1,759 種本 App 植物**（含 **521 種香港蝴蝶幼蟲寄主植物** 與 **33 種儲藏植物製品**）＋ **860 個屬的 `Genus sp.` 屬級紀錄**，涵蓋 **3,585 種香港昆蟲（含 270 種蝴蝶）** 及 **551 種捕食／寄生天敵**（連結至 574 種食植／儲藏昆蟲，共 1,830 條天敵關係）。
+2. **新增內建「`🐛 寄主植物`」與「`🦋 蝴蝶寄主`」標記（Tag）及昆蟲反查寄主植物**（`app/js/store.js`、`app/js/views/browseView.js`、`app/css/styles.css`）：
+   - 於 `#/browse` 種分頁與屬分頁加入 **`🐛 寄主植物 (N)`** 篩選掣（種分頁並列 **`🦋 蝴蝶寄主 (521)`**），支援搜尋 `#寄主植物`／`#蝴蝶寄主`，每張寄主植物卡片與詳情頁頂部均自動顯示 **`🐛 寄主植物 (N)`**（蝴蝶寄主並列 **`🦋 蝴蝶寄主 (N)`**）標章，且不佔用用戶個人自訂標籤空間。
+   - **雙向昆蟲反查寄主**：於 `#/browse` 搜尋欄輸入任何香港昆蟲中英文名或學名（如「玉帶鳳蝶」、「綿蚜」、「Papilio」），即時呈現命中昆蟲膠囊；點擊即鎖定該昆蟲並列出其所有香港寄主植物（含可展開天敵名單與種／屬分頁切換）。
+3. **物種頁與屬頁新增可摺疊「`🦋 香港昆蟲與寄主生態（AFCD 2025）`」專卡**（`app/js/views/detailView.js`）：
+   - **蝴蝶幼蟲寄主置頂高亮**：若該植物為蝴蝶食草，專卡頂部自動以暖金區塊展示全部蝴蝶名單，點擊任一蝴蝶即可反查佢所食的其他香港植物。
+   - **昆蟲目篩選 ＋ 卡內搜尋 ＋ 儲藏製品專區 ＋ 天敵三級營養鏈**：按昆蟲目（蝴蝶、蛾類、半翅目、鞘翅目、雙翅目、膜翅目等）即時篩選，每隻具天敵紀錄的昆蟲附 **`🛡️ 天敵 (k)`** 按鈕即時展開寄生蜂／寄生蠅／捕食者名單；屬級紀錄嚴格保留於屬頁，物種頁底部僅附跳轉提示防跨種污染。
+4. **進階模式完全隔離（Zero Public Leakage）與全套驗證**（`app/js/app.js`、`app/sw.js`、`scripts/verify_data.py`）：
+   - `vault_hk_insects.enc` 全數受進階加密模式保護，未解鎖公開版 0 洩漏；Service Worker 升版至 **`hk-flora-v26`**（51 項離線殼層資源）；通過 `verify_data.py`（全 17 個加密金庫無損）、`verify_app.py`（62 端點 HTTP 200）及 Headless Edge CDP 6/6 端到端與 5 張截圖目視檢核（0 console errors）。
+
+---
+
 ## v3.17.0 (2026-12-22) — Phase 21：《Ferns: Lessons in Survival》66 幅原書圖版植物課堂第 6 本教材 × 地圖單一物種專注分佈模式 × 全 App 任意中英文字即時查植物詞典
 ### 新增與修正
 1. **新增「🌱 植物課堂（`#/botany`）」第 6 本圖文教材：《*Ferns: Lessons in Survival from Earth's Most Adaptable Plants*》（Fay-Wei Li & Jacob S. Suissa，Hardie Grant 2025）**（`scripts/ferns_survival_parser.py`、`scripts/build_data.py` → `app/data/vault_botany.enc` 273.1 KB ＋ `app/data/vault_botany_ferns_imgs.enc` 3.42 MB、`app/js/store.js`、`app/js/views/botanyView.js`）：

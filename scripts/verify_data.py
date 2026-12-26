@@ -221,6 +221,7 @@ def main() -> None:
             "The Families and Genera of Vascular Plants", "vault_kubitzki.json", '"hkClassicsIndex"',
             "S_TWF_", '"twFern"', "郭城孟", "蕨類圖鑑", "vault_tw_ferns.json", "vault_tw_fern_drawings.json",
             "Fay-Wei Li", "ferns_survival", "vault_botany_ferns_imgs.json",
+            "vault_hk_insects.json", "Checklist of Insects of Hong Kong", '"speciesHosts"', '"genusHosts"',
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -298,6 +299,22 @@ def main() -> None:
     assert len(fsi_map) >= 60, f"Low Ferns Survival images count: {len(fsi_map)}"
     assert next(iter(fsi_map.values())).startswith("data:image/jpeg;base64,"), "Ferns image must be base64 JPEG!"
     print(f"PASS: vault_botany_ferns_imgs.enc decrypted & verified! ({len(fsi_map)} botanical plates & diagrams)")
+
+    # Verify v3.18.0 AFCD Checklist of Insects of Hong Kong 2nd Ed. (vault_hk_insects.enc)
+    v_ins = decrypt_vault_to_json(DATA_DIR / "vault_hk_insects.enc", pw)
+    ins_st = v_ins.get("stats", {})
+    assert len(v_ins.get("speciesHosts", {})) >= 1650, f"Low AFCD insect matched species: {len(v_ins.get('speciesHosts', {}))}"
+    assert len(v_ins.get("genusHosts", {})) >= 600, f"Low AFCD insect matched genera: {len(v_ins.get('genusHosts', {}))}"
+    assert len(v_ins.get("insects", [])) >= 3400, f"Low AFCD unique insects: {len(v_ins.get('insects', []))}"
+    assert len(v_ins.get("enemies", [])) >= 500, f"Low AFCD linked natural enemies: {len(v_ins.get('enemies', []))}"
+    assert ins_st.get("butterflyHostSpecies", 0) >= 500, f"Low butterfly host species: {ins_st}"
+    assert ins_st.get("storedProductSpecies", 0) >= 30, f"Low stored product species: {ins_st}"
+    assert "LEPI" in v_ins.get("orders", {}) and "HEMI" in v_ins.get("orders", {}), "Missing insect orders lookup!"
+    print(
+        f"PASS: vault_hk_insects.enc decrypted & verified! "
+        f"({ins_st['matchedSpecies']} spp [{ins_st['butterflyHostSpecies']} butterflies, {ins_st['storedProductSpecies']} stored] "
+        f"+ {ins_st['matchedGenera']} genera, {ins_st['uniqueInsects']} insects, {ins_st['uniqueEnemies']} natural enemies)"
+    )
 
     # Verify v3.11.0 The Hong Kong Naturalist (1930-1941) Vault (vault_hknat.enc)
     v_hkn = decrypt_vault_to_json(DATA_DIR / "vault_hknat.enc", pw)
