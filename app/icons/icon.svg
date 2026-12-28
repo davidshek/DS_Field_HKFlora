@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#1E4D3B"/>
+  <rect x="28" y="28" width="456" height="456" rx="90" fill="none" stroke="#E8DEC8" stroke-width="6" opacity="0.35"/>
+  <!-- Stylized Bauhinia / Herbarium Leaf -->
+  <g transform="translate(256 266)">
+    <path d="M0 135 C-12 60 -18 10 -12 -50" stroke="#E8DEC8" stroke-width="14" stroke-linecap="round" fill="none"/>
+    <path d="M-4 62 C-120 40 -168 -56 -110 -132 C-68 -186 -8 -144 0 -76 C8 -144 68 -186 110 -132 C168 -56 120 40 4 62 Z" fill="#F7F5EE" stroke="#E8DEC8" stroke-width="6"/>
+    <!-- Midrib & 3-veined palmate veins -->
+    <path d="M0 58 C-16 -24 -44 -78 -86 -112" stroke="#1E4D3B" stroke-width="8" stroke-linecap="round" fill="none"/>
+    <path d="M0 58 C16 -24 44 -78 86 -112" stroke="#1E4D3B" stroke-width="8" stroke-linecap="round" fill="none"/>
+    <path d="M0 58 C-48 14 -92 -12 -118 -46" stroke="#4A7C59" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+    <path d="M0 58 C48 14 92 -12 118 -46" stroke="#4A7C59" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+    <circle cx="0" cy="-76" r="10" fill="#C47A2C"/>
+  </g>
+</svg>
