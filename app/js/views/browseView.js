@@ -185,8 +185,8 @@ export async function renderBrowseView(root, params) {
           placeholder="${ui.rank === 'apg4'
             ? '搜尋香港舊科名（FOHK）、國際 APG IV／PPG I 科名或代表屬… 例如：大戟科、葉下珠科、Callicarpa、五列木科'
             : (unlocked
-              ? '搜尋植物名、學名、APG IV 科名、#自訂標籤，或輸入香港昆蟲名反查寄主植物… 例如：台灣相思、玉帶鳳蝶、綿蚜、#寄主植物'
-              : '搜尋中文名（繁／簡皆可）、學名、APG IV 科名或 #自訂標籤… 例如：台灣相思、Ficus、葉下珠科、#紅樹林')}" />
+              ? '搜尋植物名、學名、APG IV 科名、目名 (如 豆目 / Lamiales)、#標籤或香港昆蟲名…'
+              : '搜尋中文名（繁／簡皆可）、學名、APG IV 科名、目名 (如 木蘭目 / Fabales) 或 #標籤…')}" />
         ${ui.query ? `<button type="button" id="browse-clear" class="search-clear" title="清除">×</button>` : ''}
       </div>
 
@@ -211,6 +211,13 @@ export async function renderBrowseView(root, params) {
         ` : `
           <button type="button" class="pill ${ui.src === 'both' ? 'active' : ''}" data-filter="both">雙語齊全</button>
           <button type="button" class="pill ${state.prefs.hkOnly ? 'active' : ''}" data-filter="hkOnly" title="${isVaultUnlocked() ? '關閉可瀏覽深圳物種及全國維管植物科屬' : '關閉可瀏覽深圳鄰近參考物種'}">${state.prefs.hkOnly ? '只看香港植物' : (isVaultUnlocked() && ui.rank !== 'species' ? '顯示港深＋全國科屬' : '顯示港深全部')}</button>
+          <span class="pill-divider" aria-hidden="true"></span>
+          <span class="browse-sort-group" role="group" aria-label="排序方式">
+            <button type="button" class="pill ${(state.prefs.browseSort || 'phylo') === 'phylo' ? 'active' : ''}" data-bsort="phylo" title="按 GBIF Backbone × APG IV / PPG I 系統發育親緣演化順序排列（石松→蕨類→裸子→基部被子→木蘭類→單子葉→真雙子葉）">🌿 親緣排序</button>
+            <button type="button" class="pill ${state.prefs.browseSort === 'alpha' ? 'active' : ''}" data-bsort="alpha" title="按拉丁學名字母 A–Z 順序排列">🔤 A–Z</button>
+            ${ui.rank !== 'species' ? `<button type="button" class="pill ${state.prefs.browseSort === 'count' ? 'active' : ''}" data-bsort="count" title="按香港物種數目由多至少排列">📊 物種數</button>` : ''}
+          </span>
+          <span class="pill-divider" aria-hidden="true"></span>
           ${ui.rank === 'family' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大科（附口訣／特徵歌 · ${coreFamCount}）</button>` : ''}
           ${ui.rank === 'genus' ? `<button type="button" class="pill ${ui.coreOnly ? 'active' : ''}" data-filter="core">★ 香港重點大屬（附野外口訣 · ${coreGenCount}）</button>` : ''}
           ${ui.rank === 'genus' && unlocked ? `<button type="button" class="pill ${ui.hostOnly ? 'active' : ''}" data-filter="host" title="AFCD《香港昆蟲名錄（2025）》記載有屬級（Genus sp.）昆蟲寄主紀錄的屬">🐛 寄主植物 (${state.genera.filter((g) => g.hasInsect).length})</button>` : ''}
@@ -312,6 +319,14 @@ export async function renderBrowseView(root, params) {
     const apgBtn = e.target.closest('button[data-apgf]');
     if (apgBtn) {
       ui.apgTableFilter = apgBtn.dataset.apgf;
+      renderBrowseView(root);
+      return;
+    }
+    const sortBtn = e.target.closest('button[data-bsort]');
+    if (sortBtn) {
+      state.prefs.browseSort = sortBtn.dataset.bsort;
+      saveLocal();
+      ui.limit = 60;
       renderBrowseView(root);
       return;
     }
@@ -610,6 +625,10 @@ function renderResults(root) {
     return true;
   };
 
+  const sortMode = state.prefs.browseSort || 'phylo';
+  const getPhyloRank = (x) => (typeof x.p === 'number' ? x.p : 89000);
+  const cmpAlpha = (a, b) => (a.sci || '').localeCompare(b.sci || '', 'en');
+
   let items = [];
   if (ui.rank === 'family') {
     items = state.families.filter((f) => {
@@ -620,7 +639,13 @@ function renderResults(root) {
       if (!matchesItemTagsAndTerms('family', f)) return false;
       return true;
     });
-    if (ui.coreOnly) items = [...items].sort((a, b) => b.sCnt - a.sCnt);
+    if (sortMode === 'count' || (ui.coreOnly && sortMode === 'alpha')) {
+      items = [...items].sort((a, b) => (b.sCnt - a.sCnt) || cmpAlpha(a, b));
+    } else if (sortMode === 'phylo') {
+      items = [...items].sort((a, b) => (getPhyloRank(a) - getPhyloRank(b)) || cmpAlpha(a, b));
+    } else {
+      items = [...items].sort(cmpAlpha);
+    }
   } else if (ui.rank === 'genus') {
     const genPool = lockedInsectHostData ? lockedInsectHostData.genera : state.genera;
     items = genPool.filter((g) => {
@@ -632,7 +657,13 @@ function renderResults(root) {
       if (!matchesItemTagsAndTerms('genus', g)) return false;
       return true;
     });
-    if (ui.coreOnly) items = [...items].sort((a, b) => b.sCnt - a.sCnt);
+    if (sortMode === 'count' || (ui.coreOnly && sortMode === 'alpha')) {
+      items = [...items].sort((a, b) => (b.sCnt - a.sCnt) || cmpAlpha(a, b));
+    } else if (sortMode === 'phylo') {
+      items = [...items].sort((a, b) => (getPhyloRank(a) - getPhyloRank(b)) || (a.apg || '').localeCompare(b.apg || '', 'en') || cmpAlpha(a, b));
+    } else {
+      items = [...items].sort(cmpAlpha);
+    }
   } else {
     const spPool = lockedInsectHostData ? lockedInsectHostData.species : state.species;
     items = spPool.filter((s) => {
@@ -654,6 +685,11 @@ function renderResults(root) {
       if (!matchesItemTagsAndTerms('species', s)) return false;
       return true;
     });
+    if (sortMode === 'phylo') {
+      items = [...items].sort((a, b) => (getPhyloRank(a) - getPhyloRank(b)) || (a.apg || '').localeCompare(b.apg || '', 'en') || cmpAlpha(a, b));
+    } else {
+      items = [...items].sort(cmpAlpha);
+    }
   }
 
   const rankLabel = ui.rank === 'family' ? '科' : ui.rank === 'genus' ? '屬' : '種';
@@ -674,7 +710,8 @@ function renderResults(root) {
   if (ui.fruitMonth) activeDesc.push(`🍒 ${ui.fruitMonth}月結果`);
   if (ui.apgFilter) activeDesc.push(`APG IV: ${ui.apgFilter}`);
   if (ui.selectedTags.length) activeDesc.push(`🏷️ ${ui.selectedTags.map((t) => '#' + t).join(' ＋ ')}`);
-  metaEl.innerHTML = `<span>共搵到 <strong>${items.length}</strong> 個${scopeLabel}${rankLabel}</span>${activeDesc.length ? `<span>· ${esc(activeDesc.join(' ＋ '))}</span>` : ''}${terms.length || queryTagTokens.length ? `<span>· 關鍵詞：「${esc(ui.query)}」</span>` : ''}`;
+  const sortDesc = sortMode === 'phylo' ? '🌿 親緣關係排序 (GBIF × APG IV / PPG I)' : (sortMode === 'count' ? '📊 按香港物種數' : '🔤 字母 A–Z');
+  metaEl.innerHTML = `<span>共搵到 <strong>${items.length}</strong> 個${scopeLabel}${rankLabel}</span><span>· ${sortDesc}</span>${activeDesc.length ? `<span>· ${esc(activeDesc.join(' ＋ '))}</span>` : ''}${terms.length || queryTagTokens.length ? `<span>· 關鍵詞：「${esc(ui.query)}」</span>` : ''}`;
 
   if (!items.length) {
     boxEl.innerHTML = insectBannerHtml + crossRankHtml + `<div class="empty-state">${insectBannerHtml ? '上面已搵到同名香港昆蟲，點擊膠囊即可查看其寄主植物；或嘗試簡化植物搜尋關鍵詞。' : '搵唔到符合條件嘅植物。試下簡化搜尋關鍵詞或放寬篩選條件。'}</div>`;
@@ -698,7 +735,7 @@ function renderResults(root) {
     return out;
   };
 
-  const cardsHtml = shown.map((item) => {
+  const renderOneCard = (item) => {
     const zh = taxonDisplayZh(item);
     const saved = isBookmarked(ui.rank, item.id);
     const cardTags = renderCardTagsHtml(ui.rank, item.id);
@@ -719,6 +756,7 @@ function renderResults(root) {
           </div>
           ${item.tagZh ? `<div style="font-size:0.8rem; color:var(--ochre); font-weight:600; line-height:1.4;">💡 ${esc(item.tagZh)}</div>` : ''}
           <div class="taxon-meta">
+            ${item.ordZh ? `<span class="badge badge-phylo" title="GBIF / APG IV 演化分目：${esc(item.cladeZh || '')} · ${esc(item.ord || '')}">${esc(item.ordZh)}</span>` : ''}
             ${item.src === 'cn'
               ? (item.gCnt ? `<span class="badge badge-sz">${item.gCnt} 全國屬</span>` : '')
               : `<span class="badge badge-sz">${item.gCnt} 屬 · ${item.sCnt} 香港種</span>`}
@@ -801,12 +839,47 @@ function renderResults(root) {
           </div>
         </div>
       </article>`;
-  }).join('');
+  };
+
+  let gridInnerHtml = '';
+  if (sortMode === 'phylo') {
+    let lastGroupKey = '';
+    const chunks = [];
+    for (const item of shown) {
+      let gKey = '';
+      let gPrimary = '';
+      let gSub = '';
+      if (ui.rank === 'family') {
+        gKey = `${item.cladeZh || ''}|${item.ord || ''}`;
+        gPrimary = `${item.cladeZh || '植物界'} · ${item.ordZh || item.ord || '位置未定'}`;
+        gSub = item.ord || '';
+      } else {
+        const famObj = state.famById.get(item.fid);
+        const modSci = item.apg || famObj?.sci || '';
+        const modZh = item.apgZh || (famObj ? taxonDisplayZh(famObj) : '') || modSci;
+        gKey = `${item.ord || ''}|${modSci}`;
+        gPrimary = `${item.ordZh || item.ord || ''} · ${modZh || modSci}`;
+        gSub = [item.cladeZh, item.ord, modSci].filter(Boolean).join(' › ');
+      }
+      if (gKey !== lastGroupKey) {
+        lastGroupKey = gKey;
+        chunks.push(`
+          <div class="phylo-group-head" role="heading" aria-level="2">
+            <span class="phylo-group-title">🌿 ${esc(gPrimary)}</span>
+            ${gSub ? `<span class="phylo-group-sub">${esc(gSub)}</span>` : ''}
+          </div>`);
+      }
+      chunks.push(renderOneCard(item));
+    }
+    gridInnerHtml = chunks.join('');
+  } else {
+    gridInnerHtml = shown.map(renderOneCard).join('');
+  }
 
   boxEl.innerHTML = `
     ${insectBannerHtml}
     ${crossRankHtml}
-    <div class="taxon-grid">${cardsHtml}</div>
+    <div class="taxon-grid">${gridInnerHtml}</div>
     ${items.length > ui.limit ? `
       <div class="load-more-wrap">
         <button type="button" id="btn-load-more" class="btn btn-soft">載入更多（剩餘 ${items.length - ui.limit} 筆）</button>

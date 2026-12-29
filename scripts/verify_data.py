@@ -222,6 +222,7 @@ def main() -> None:
             "S_TWF_", '"twFern"', "郭城孟", "蕨類圖鑑", "vault_tw_ferns.json", "vault_tw_fern_drawings.json",
             "Fay-Wei Li", "ferns_survival", "vault_botany_ferns_imgs.json",
             "vault_hk_insects.json", "Checklist of Insects of Hong Kong", '"speciesHosts"', '"genusHosts"',
+            "Ronse De Craene", "vault_floral_diagrams.json", "vault_floral_imgs.json", '"floral_diagrams"',
         ):
             assert forbidden not in txt, f"LEAK: {forbidden} found in public {fp.name}!"
 
@@ -284,15 +285,47 @@ def main() -> None:
     assert "_Botany" not in bot_all_txt, "Prepress _Botany slug leaked into vault_botany.enc!"
     assert v_bot["glossary"][0]["t"].lower() == "abscisic acid", f"Unexpected first Botany glossary term: {v_bot['glossary'][0]}"
     bot_books = {p.get("bookId") for p in v_bot["parts"]}
-    assert {"capon", "edie1978", "bentham1861", "omnibus", "twferns", "ferns_survival"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
+    assert {"capon", "edie1978", "bentham1861", "omnibus", "twferns", "ferns_survival", "floral_diagrams"}.issubset(bot_books), f"Missing bookId tags in vault_botany: {bot_books}"
     fs_part = next((p for p in v_bot["parts"] if p.get("bookId") == "ferns_survival"), None)
     assert fs_part and len(fs_part.get("chapters", [])) == 12, f"Expected 12 chapters in ferns_survival, got {fs_part and len(fs_part.get('chapters', []))}"
     fs_secs = sum(len(c.get("sections", [])) for c in fs_part["chapters"])
     assert fs_secs >= 75, f"Low ferns_survival sections: {fs_secs}"
+    fd_parts_v = [p for p in v_bot["parts"] if p.get("bookId") == "floral_diagrams"]
+    assert len(fd_parts_v) == 3, f"Expected 3 parts for floral_diagrams Book #7, got {len(fd_parts_v)}"
+    fd_ch_cnt = sum(len(p.get("chapters", [])) for p in fd_parts_v)
+    assert fd_ch_cnt == 14, f"Expected 14 chapters in floral_diagrams, got {fd_ch_cnt}"
     print(
         f"PASS: vault_botany.enc decrypted & verified! "
         f"({len(bot_books)} books, {b_st['parts']} parts, {b_st['chapters']} chapters, {b_st['sections']} sections, {b_st['words']:,} words, {b_st['glossaryTerms']} glossary terms)"
     )
+
+    # Verify v3.21.0 Floral Diagrams (2nd Ed., 2022) Vaults (vault_floral_diagrams.enc + vault_floral_imgs.enc)
+    v_fd = decrypt_vault_to_json(DATA_DIR / "vault_floral_diagrams.enc", pw)
+    fd_st = v_fd.get("stats", {})
+    assert fd_st.get("monographs", 0) >= 175, f"Low Floral Diagrams monographs: {fd_st}"
+    assert fd_st.get("matchedHkFams", 0) >= 155, f"Low Floral Diagrams HK families matched: {fd_st}"
+    assert fd_st.get("matchedHkGens", 0) >= 95, f"Low Floral Diagrams HK genera matched: {fd_st}"
+    assert fd_st.get("matchedHkSps", 0) >= 25, f"Low Floral Diagrams HK species matched: {fd_st}"
+    assert v_fd.get("symbolTables", {}).get("tbl3_1", {}).get("imgKey") == "82573tbl3_1", "Missing Table 3.1 symbol legend!"
+    fd_blob = json.dumps(v_fd, ensure_ascii=False)
+    assert "\ufffd" not in fd_blob and not any(0xE000 <= ord(c) <= 0xF8FF for c in fd_blob), "Garbled text in vault_floral_diagrams.enc!"
+
+    v_fdi = decrypt_vault_to_json(DATA_DIR / "vault_floral_imgs.enc", pw)
+    fdi_map = v_fdi.get("images", {})
+    assert len(fdi_map) >= 200, f"Low Floral Diagrams WebP image count: {len(fdi_map)}"
+    assert "82573tbl3_1" in fdi_map and fdi_map["82573tbl3_1"].startswith("data:image/webp;base64,"), "Table 3.1 WebP missing/invalid!"
+    print(
+        f"PASS: vault_floral_diagrams.enc + vault_floral_imgs.enc decrypted & verified! "
+        f"({fd_st['monographs']} monographs, HK {fd_st['matchedHkFams']}F/{fd_st['matchedHkGens']}G/{fd_st['matchedHkSps']}S, {len(fdi_map)} WebP plates, 0 garbled)"
+    )
+
+    # Verify v3.21.0 GBIF × APG IV / PPG I linear phylogenetic sort keys in index.json
+    fam_p = {f["sci"]: f.get("p", 99999) for f in idx["families"]}
+    assert all(isinstance(f.get("p"), int) and f["p"] < 89000 and f.get("ord") for f in idx["families"] if f.get("hk")), "Unplaced HK family in index.json!"
+    assert all(isinstance(g.get("p"), int) and g.get("ord") for g in idx["genera"]), "Missing phylogenetic rank on genus!"
+    assert all(isinstance(s.get("p"), int) and s.get("ord") for s in idx["species"]), "Missing phylogenetic rank on species!"
+    assert fam_p["Lycopodiaceae"] < fam_p["Polypodiaceae"] < fam_p["Pinaceae"] < fam_p["Magnoliaceae"] < fam_p["Orchidaceae"] < fam_p["Fabaceae"] < fam_p["Asteraceae"], f"Bad phylo order: {fam_p}"
+    print(f"PASS: GBIF × PPG I / Christenhusz / APG IV linear phylogenetic order verified across all {len(idx['families'])}F / {len(idx['genera'])}G / {len(idx['species'])}S!")
 
     v_fsi = decrypt_vault_to_json(DATA_DIR / "vault_botany_ferns_imgs.enc", pw)
     fsi_map = v_fsi.get("images", {})
@@ -492,10 +525,11 @@ def main() -> None:
 
     bdict = decrypt_vault_to_json(DATA_DIR / "vault_en_dict.enc", pw)
     assert bdict["stats"]["totalTerms"] >= 5000, f"Expected >=5000 dict terms, got {bdict['stats']['totalTerms']}"
+    assert bdict["stats"].get("floralDiagramsTerms", 0) >= 250, f"Low Floral Diagrams glossary merge: {bdict['stats']}"
     bdict_map = {e["t"].lower(): e for e in bdict["entries"]}
-    for chk_w in ("acuminate", "glabrous", "puberulent", "stellate", "stipule", "indusium", "caducous"):
+    for chk_w in ("acuminate", "glabrous", "puberulent", "stellate", "stipule", "indusium", "caducous", "abaxial", "accrescent"):
         assert chk_w in bdict_map and bdict_map[chk_w]["defs"], f"Missing key dictionary term: {chk_w}"
-    print(f"PASS: vault_en_dict.enc decrypted & verified! ({bdict['stats']['totalTerms']:,} terms)")
+    print(f"PASS: vault_en_dict.enc decrypted & verified! ({bdict['stats']['totalTerms']:,} terms, incl. {bdict['stats']['floralDiagramsTerms']} Floral Diagrams 2022)")
 
     ldict = decrypt_vault_to_json(DATA_DIR / "vault_latin_dict.enc", pw)
     assert ldict["stats"]["totalTerms"] >= 18000, f"Expected >=18000 Latin terms, got {ldict['stats']['totalTerms']}"

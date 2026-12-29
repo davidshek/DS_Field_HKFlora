@@ -5,6 +5,23 @@
 
 ---
 
+## v3.21.0 (2026-12-29) — Phase 25：完整整合《Floral Diagrams (2022)》全書與科屬種花圖式專卡 × 分類頁 GBIF／APG IV 親緣關係排序
+### 新增與優化
+1. **整合《*Floral Diagrams: An Aid to Understanding Flower Morphology and Evolution*》（Louis P. Ronse De Craene, Cambridge Univ. Press, 2022 第 2 版）全書至植物課堂（第 7 本教材）與英文詞典**（`scripts/floral_diagrams_parser.py`、`scripts/build_data.py` → `vault_botany.enc`、`vault_floral_diagrams.enc` 101 KB、`vault_floral_imgs.enc` 4.29 MB、`vault_en_dict.enc`）：
+   - 完整收錄全書 **3 大部 14 章 51 節**（106,403 字）為植物課堂 Book #7 **`🌸 Floral Diagrams (2022)`**，內嵌全部 **203 幅高清 WebP 花圖式與符號表**（含 Table 3.1 / Table 2.1，點擊燈箱全屏放大）、原書花程式排版（完整保留上位子房 $\underline{G}$、下位子房 $\overline{G}$、半下位子房與上標）及 App 香港植物連結。
+   - 解析書尾 **280 條花形態學 Glossary**（`+115` 條新詞、`165` 條既有詞補充釋義）併入 `vault_en_dict.enc` 與全 App 查詞（新增 `🌸 Floral Diagrams 2022` 來源篩選）。
+2. **科／屬／種詳細頁三級智能承繼「🌸 花圖式與花程式（Floral Diagram）」專卡**（`app/js/store.js`、`app/js/views/detailView.js`、`app/css/styles.css`）：
+   - 結構化提取全書 **177 個科／亞科專節**（直接命中香港 **157 科 / 97 屬 / 31 種**，並透過 APG IV 對應及三級智能承繼覆蓋全港被子植物科屬種詳情頁）：
+     - `✨ 本種原書實繪花圖式`（預設展開） → `🌿 本屬／同屬代表花圖式`（預設展開） → `🌸 本科代表花圖式與通式參考`（科頁預設展開；屬／種頁預設顯示花程式橫條並摺疊大圖，一鍵展開即睇）。
+   - 多子圖共用同一圖版（如 Fig. 9.54 A/B/C、Fig. 9.15 A/B）自動合併去重僅繪製一次高清白底圖版，並附一鍵 **「📐 符號圖例 (Table 3.1)」** 燈箱彈窗及 **「📖 原書全文 →」** 直達課堂章節。
+3. **`#/browse` 分類頁科／屬／種按親緣關係排序（GBIF Backbone × PPG I / Christenhusz / APG IV 線性演化序）**（`scripts/gbif_phylo_order.py`、`app/js/store.js`、`app/js/views/browseView.js`）：
+   - 透過 GBIF Backbone Taxonomy API 核對並快取全 App **418 個科**（香港／深圳／全國 **0 個未定位科**），嚴格按 **PPG I 石松與蕨類 → Christenhusz 裸子植物 → APG IV 基部被子植物 (ANA) → 木蘭類 → 單子葉 → 真雙子葉（基部→薔薇類→石竹類→菊類）** 排列。
+   - 預設啟用 **`🌿 親緣排序`**（可一鍵切換 **`🔤 A–Z`** 或 **`📊 物種數`**，自動記憶偏好），於列表自動顯示**演化支 · 目（科頁）**或**目 · 現代科（屬／種頁）**分組橫條，支援直接搜尋目名（如 `木蘭目`、`Lamiales`），並於詳情頁顯示可點擊的「目」徽章。
+4. **快取與全套驗證**（`app/sw.js`、`app/js/app.js`、`scripts/verify_data.py`）：
+   - Service Worker 升版至 **`hk-flora-v31`**（納入兩個新 `.enc` 檔共 53 項 `APP_SHELL`）；通過 `verify_data.py`（19 個加密金庫無損＋公開版 0 洩漏）、`verify_app.py`（64 端點 HTTP 200）及 Headless Edge CDP 4/4 端到端與 4 張截圖目視檢核（0 console errors）。
+
+---
+
 ## v3.20.0 (2026-12-28) — Phase 24：新增全港 230 個離線三角網測站（標高柱 ▲）圖層 × 防 CSDI 限流（`Load failed`）優化與手機重試條修復
 ### 新增與優化
 1. **整合地政總署《大地測量控制站數據庫》全港 230 個三角網測站／標高柱（100% 離線）**（`scripts/hk_outdoor_fetcher.py`、`scripts/build_data.py` → `app/data/vault_hk_outdoor.enc` 544.9 KB，`app/js/mapWidget.js`、`app/js/views/mapView.js`）：

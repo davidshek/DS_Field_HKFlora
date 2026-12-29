@@ -61,6 +61,8 @@ export const state = {
   bibleByGenus: null,
   botanyCourse: null,
   botanyFernsImgs: null,
+  floralDiagrams: null,
+  floralImgs: null,
   hkNaturalist: null,
   hkClassics: null,
   kubitzki: null,
@@ -87,6 +89,7 @@ export const state = {
     theme: 'light',
     s2t: true,            // Default ON: read FOSZ in HK Traditional Chinese
     hkOnly: true,         // Default ON: Hong Kong plants primary
+    browseSort: 'phylo',  // v3.21.0: 'phylo' (GBIF × APG IV / PPG I) | 'alpha' (A-Z) | 'count'
     compareLayout: 'side',// 'side' | 'stack' | 'en' | 'zh'
     compareMode: 'organ', // 'organ' (CUHK Factsheet style) | 'full'
     swapCols: false,
@@ -859,18 +862,18 @@ export async function initStore() {
     state.traitById.set(t.id, t);
   }
 
-  // Pre-build search keys (normalized Traditional->Simplified + lowercase, incl. APG IV / PPG I family names!)
+  // Pre-build search keys (normalized Traditional->Simplified + lowercase, incl. APG IV / PPG I & GBIF Order!)
   state.families = idx.families.map((f) => ({
     ...f,
-    _q: normalizeSearch(`${f.sci} ${f.zhHK} ${f.zhSZ} ${(f.apgList || []).join(' ')} ${(f.apgZhList || []).join(' ')}`),
+    _q: normalizeSearch(`${f.sci} ${f.zhHK} ${f.zhSZ} ${(f.apgList || []).join(' ')} ${(f.apgZhList || []).join(' ')} ${f.ord || ''} ${f.ordZh || ''} ${f.cladeZh || ''}`),
   }));
   state.genera = idx.genera.map((g) => ({
     ...g,
-    _q: normalizeSearch(`${g.sci} ${g.zhHK} ${g.zhSZ} ${g.apg || ''} ${g.apgZh || ''}`),
+    _q: normalizeSearch(`${g.sci} ${g.zhHK} ${g.zhSZ} ${g.apg || ''} ${g.apgZh || ''} ${g.ord || ''} ${g.ordZh || ''}`),
   }));
   state.species = idx.species.map((s) => ({
     ...s,
-    _q: normalizeSearch(`${s.sci} ${s.zhHK} ${s.zhSZ} ${s.en} ${s.apg || ''} ${s.apgZh || ''} ${(s.syns || []).join(' ')}`),
+    _q: normalizeSearch(`${s.sci} ${s.zhHK} ${s.zhSZ} ${s.en} ${s.apg || ''} ${s.apgZh || ''} ${s.ord || ''} ${s.ordZh || ''} ${(s.syns || []).join(' ')}`),
     _trSet: new Set(s.tr || []),
   }));
 
@@ -920,9 +923,11 @@ export async function loadAndApplyKfbgVault() {
 
   // 2. Merge KFBG fern families index (47 fams incl. F_monachosoraceae)
   for (const fRaw of kfbg.familiesIndex || []) {
+    const prev = state.famById.get(fRaw.id);
+    const merged = { ...(prev ? { p: prev.p, ord: prev.ord, ordZh: prev.ordZh, clade: prev.clade, cladeZh: prev.cladeZh } : {}), ...fRaw };
     const fObj = {
-      ...fRaw,
-      _q: normalizeSearch(`${fRaw.sci} ${fRaw.zhHK} ${fRaw.zhSZ} ${(fRaw.apgList || []).join(' ')} ${(fRaw.apgZhList || []).join(' ')}`),
+      ...merged,
+      _q: normalizeSearch(`${merged.sci} ${merged.zhHK} ${merged.zhSZ} ${(merged.apgList || []).join(' ')} ${(merged.apgZhList || []).join(' ')} ${merged.ord || ''} ${merged.ordZh || ''} ${merged.cladeZh || ''}`),
     };
     const pos = state.families.findIndex((x) => x.id === fObj.id);
     if (pos >= 0) state.families[pos] = fObj;
@@ -932,9 +937,11 @@ export async function loadAndApplyKfbgVault() {
 
   // 3. Merge KFBG fern genera index (96 genera)
   for (const gRaw of kfbg.generaIndex || []) {
+    const prev = state.genById.get(gRaw.id);
+    const merged = { ...(prev ? { p: prev.p, ord: prev.ord, ordZh: prev.ordZh, clade: prev.clade, cladeZh: prev.cladeZh } : {}), ...gRaw };
     const gObj = {
-      ...gRaw,
-      _q: normalizeSearch(`${gRaw.sci} ${gRaw.zhHK} ${gRaw.zhSZ} ${gRaw.apg || ''} ${gRaw.apgZh || ''}`),
+      ...merged,
+      _q: normalizeSearch(`${merged.sci} ${merged.zhHK} ${merged.zhSZ} ${merged.apg || ''} ${merged.apgZh || ''} ${merged.ord || ''} ${merged.ordZh || ''}`),
     };
     const pos = state.genera.findIndex((x) => x.id === gObj.id);
     if (pos >= 0) state.genera[pos] = gObj;
@@ -944,10 +951,12 @@ export async function loadAndApplyKfbgVault() {
 
   // 4. Merge KFBG fern species index (220 matched FOHK + KFBG Excel species, incl. Taiwan names!)
   for (const sRaw of kfbg.speciesIndex || []) {
+    const prev = state.spById.get(sRaw.id);
+    const merged = { ...(prev ? { p: prev.p, ord: prev.ord, ordZh: prev.ordZh, clade: prev.clade, cladeZh: prev.cladeZh } : {}), ...sRaw };
     const sObj = {
-      ...sRaw,
-      _q: normalizeSearch(`${sRaw.sci} ${sRaw.zhHK} ${sRaw.zhSZ} ${sRaw.zhTW || ''} ${sRaw.en} ${sRaw.apg || ''} ${sRaw.apgZh || ''} ${(sRaw.syns || []).join(' ')}`),
-      _trSet: new Set(sRaw.tr || []),
+      ...merged,
+      _q: normalizeSearch(`${merged.sci} ${merged.zhHK} ${merged.zhSZ} ${merged.zhTW || ''} ${merged.en} ${merged.apg || ''} ${merged.apgZh || ''} ${merged.ord || ''} ${merged.ordZh || ''} ${(merged.syns || []).join(' ')}`),
+      _trSet: new Set(merged.tr || []),
     };
     const pos = state.species.findIndex((x) => x.id === sObj.id);
     if (pos >= 0) state.species[pos] = sObj;
@@ -961,7 +970,7 @@ export async function loadAndApplyKfbgVault() {
     if (!sp || !fMeta) continue;
     Object.assign(sp, fMeta);
     if (fMeta.zhTW) {
-      sp._q = normalizeSearch(`${sp.sci} ${sp.zhHK} ${sp.zhSZ} ${sp.zhTW || ''} ${sp.en} ${sp.apg || ''} ${sp.apgZh || ''} ${(sp.syns || []).join(' ')}`);
+      sp._q = normalizeSearch(`${sp.sci} ${sp.zhHK} ${sp.zhSZ} ${sp.zhTW || ''} ${sp.en} ${sp.apg || ''} ${sp.apgZh || ''} ${sp.ord || ''} ${sp.ordZh || ''} ${(sp.syns || []).join(' ')}`);
     }
   }
 
@@ -1438,6 +1447,166 @@ export function getTwFernInfo(rank, id) {
 }
 
 let _twDrawingsPromise = null;
+let _floralDiagPromise = null;
+let _floralImgsPromise = null;
+
+/** v3.21.0: Lazy-decrypt 《Floral Diagrams》(2nd Ed., 2022) structured 177-family index & floral formulas */
+export async function getFloralDiagrams() {
+  if (!isVaultUnlocked()) return null;
+  if (state.floralDiagrams) return state.floralDiagrams;
+  if (!_floralDiagPromise) {
+    _floralDiagPromise = decryptVaultAsset('./data/vault_floral_diagrams.enc')
+      .then((raw) => {
+        if (!raw) return null;
+        state.floralDiagrams = raw;
+        return raw;
+      })
+      .catch(() => null)
+      .finally(() => {
+        _floralDiagPromise = null;
+      });
+  }
+  return _floralDiagPromise;
+}
+
+/** v3.21.0: Lazy-decrypt compressed WebP floral diagram plate or Table 3.1 symbol key (vault_floral_imgs.enc) */
+export async function getFloralDiagramImage(imgKey) {
+  if (!isVaultUnlocked() || !imgKey) return '';
+  if (!state.floralImgs) {
+    if (!_floralImgsPromise) {
+      _floralImgsPromise = decryptVaultAsset('./data/vault_floral_imgs.enc')
+        .then((raw) => {
+          state.floralImgs = raw?.images || {};
+          return state.floralImgs;
+        })
+        .catch(() => ({}))
+        .finally(() => {
+          _floralImgsPromise = null;
+        });
+    }
+    await _floralImgsPromise;
+  }
+  return state.floralImgs?.[imgKey] || '';
+}
+
+/** Format encoded floral formula text (preserving superior/inferior/half-inferior ovary styling) into safe HTML. */
+export function formatFloralFormulaHtml(raw) {
+  if (!raw) return '';
+  let h = esc(String(raw));
+  h = h.replace(/\[\[SUP:([^\]]+)\]\]/g, '<span class="fd-ovary-sup" title="上位子房 Superior ovary">$1</span>');
+  h = h.replace(/\[\[INF:([^\]]+)\]\]/g, '<span class="fd-ovary-inf" title="下位子房 Inferior ovary">$1</span>');
+  h = h.replace(/\[\[HALF:([^\]]+)\]\]/g, '<span class="fd-ovary-half" title="半下位子房 Half-inferior ovary">$1</span>');
+  h = h.replace(/\^([0-9o°*∞−\-]+)/g, '<sup>$1</sup>');
+  h = h.replace(/_([0-9o°∞]+)/g, '<sub>$1</sub>');
+  return h;
+}
+
+/**
+ * v3.21.0: 3-tier Floral Diagram resolver for Family / Genus / Species detail pages:
+ *   1) Direct Species illustration (`matchLevel: 'species'`)
+ *   2) Direct Genus illustration (`matchLevel: 'genus'`)
+ *   3) Family / APG IV modern family reference (`matchLevel: 'family'`)
+ */
+export function resolveFloralDiagramForTaxon(rank, detail) {
+  const fd = state.floralDiagrams;
+  if (!fd || !detail) return null;
+  const monos = fd.monographs || {};
+
+  const collectFromRefs = (refs) => {
+    const out = [];
+    const monoSet = new Map();
+    for (const ref of refs || []) {
+      const m = monos[ref.mid];
+      if (!m) continue;
+      if (!monoSet.has(m.id)) monoSet.set(m.id, m);
+      const dg = m.diagrams?.[ref.dIdx];
+      if (dg) out.push({ monograph: m, diagram: dg });
+    }
+    return { items: out, monographs: Array.from(monoSet.values()) };
+  };
+
+  // Tier 1: Exact Species match
+  if (rank === 'species') {
+    const spRefs = fd.bySpId?.[detail.id];
+    if (spRefs?.length) {
+      const { items, monographs } = collectFromRefs(spRefs);
+      if (items.length) {
+        return {
+          matchLevel: 'species',
+          badge: '✨ 本種原書實繪花圖式',
+          badgeCls: 'badge-native',
+          defaultExpanded: true,
+          matchedDiagrams: items,
+          monographs,
+          primaryMonograph: monographs[0],
+          symbolTables: fd.symbolTables || {},
+        };
+      }
+    }
+  }
+
+  // Tier 2: Direct Genus match (for Genus page OR Species's parent genus)
+  const targetGid = rank === 'genus' ? detail.id : (rank === 'species' ? detail.genusId : '');
+  if (targetGid && fd.byGenId?.[targetGid]?.length) {
+    const { items, monographs } = collectFromRefs(fd.byGenId[targetGid]);
+    if (items.length) {
+      return {
+        matchLevel: 'genus',
+        badge: rank === 'genus' ? '🌿 本屬原書實繪花圖式' : '🌿 同屬代表花圖式',
+        badgeCls: 'badge-both',
+        defaultExpanded: true,
+        matchedDiagrams: items,
+        monographs,
+        primaryMonograph: monographs[0],
+        symbolTables: fd.symbolTables || {},
+      };
+    }
+  }
+
+  // Tier 3: Family match (direct fid OR APG IV modern family sci lookup!)
+  const candMids = [];
+  const addMids = (arr) => {
+    for (const mid of arr || []) {
+      if (monos[mid] && !candMids.includes(mid)) candMids.push(mid);
+    }
+  };
+  const targetFid = rank === 'family' ? detail.id : (detail.familyId || '');
+  // On Species/Genus pages, prefer the taxon's modern APG IV family first (handles split families cleanly!)
+  if (rank !== 'family' && detail.apgFam) {
+    addMids(fd.byFamSci?.[detail.apgFam.toLowerCase()]);
+  }
+  if (targetFid) addMids(fd.byFamId?.[targetFid]);
+  if (rank === 'family') {
+    if (detail.sci) addMids(fd.byFamSci?.[detail.sci.toLowerCase()]);
+    for (const t of detail.apgTargets || []) {
+      if (t.apgSci) addMids(fd.byFamSci?.[t.apgSci.toLowerCase()]);
+    }
+  } else {
+    const famObj = state.famById.get(targetFid);
+    if (famObj?.sci) addMids(fd.byFamSci?.[famObj.sci.toLowerCase()]);
+  }
+
+  if (!candMids.length) return null;
+  const matchedMonos = candMids.map((mid) => monos[mid]).filter(Boolean);
+  const allDiags = [];
+  for (const m of matchedMonos) {
+    for (const dg of m.diagrams || []) {
+      allDiags.push({ monograph: m, diagram: dg });
+    }
+  }
+  if (!allDiags.length && !matchedMonos.some((m) => m.generalFormula)) return null;
+
+  return {
+    matchLevel: 'family',
+    badge: rank === 'family' ? '🌸 本科花圖式與花程式' : '🌸 本科代表花圖式與通式參考',
+    badgeCls: 'badge-hk',
+    defaultExpanded: rank === 'family',
+    matchedDiagrams: allDiags,
+    monographs: matchedMonos,
+    primaryMonograph: matchedMonos[0],
+    symbolTables: fd.symbolTables || {},
+  };
+}
 
 /** v3.16.0: Lazy-decrypt crisp B&W botanical frond + sori line drawing (vault_tw_fern_drawings.enc) */
 export async function getTwFernDrawing(drawKey) {

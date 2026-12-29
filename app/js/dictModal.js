@@ -29,6 +29,7 @@ export const DICT_SOURCE_META = {
   CSIRO: { label: 'Illustrated Glossary', badge: 'badge-hk', full: 'Illustrated Plant Glossary (Enid Mayfield)' },
   BotanyIllus: { label: 'Botany Illustrated', badge: 'badge-direct', full: 'Botany Illustrated (Glimn-Lacy & Kaufman)' },
   Edie1978: { label: 'Edie Ferns 1978', badge: 'badge-fern', full: 'Ferns of Hong Kong (H. H. Edie, HKU Press, 1978)' },
+  FloralDiagrams2022: { label: 'Floral Diagrams 2022', badge: 'badge-native', full: 'Floral Diagrams (Louis P. Ronse De Craene, 2nd Ed., Cambridge Univ. Press, 2022)' },
 };
 
 export const LATIN_SOURCE_META = {

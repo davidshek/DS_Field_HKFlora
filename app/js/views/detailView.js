@@ -13,6 +13,7 @@ import {
   esc,
   explainLatinName,
   fmtZh,
+  formatFloralFormulaHtml,
   getAfcdOtherTreesForSpecies,
   getCeddTreesForSpecies,
   getCnFloraInfo,
@@ -21,6 +22,8 @@ import {
   getEffectivePhotoRecord,
   getFamilyDetail,
   getFamilyGuides,
+  getFloralDiagramImage,
+  getFloralDiagrams,
   getGenusDetail,
   getHaLargeTreesForSpecies,
   getHkClassics,
@@ -57,6 +60,7 @@ import {
   lookupMabberleyAuthors,
   lookupMabberleyEntry,
   PHOTO_SHOTS,
+  resolveFloralDiagramForTaxon,
   saveLocal,
   saveTaxonNote,
   setManySectionsCollapsed,
@@ -347,6 +351,13 @@ export async function renderDetailView(root, rank, id, params) {
         ${vaultOpen && detail.kfbgNo ? `<span class="badge badge-fern">KFBG 2003 名錄 #${esc(detail.kfbgNo)}</span>` : ''}
         ${known ? `<span class="badge badge-known">🎓 已認得</span>` : ''}
         ${detail.plantType ? `<span class="badge badge-sz">${esc(detail.plantType)}</span>` : ''}
+        ${(() => {
+          const idxRec = rank === 'family' ? state.famById.get(id) : (rank === 'genus' ? state.genById.get(id) : state.spById.get(id));
+          const ordZh = detail.orderZh || idxRec?.ordZh || '';
+          const ordEn = detail.order || idxRec?.ord || '';
+          if (!ordZh && !ordEn) return '';
+          return `<a href="#/browse?q=${encodeURIComponent(ordEn || ordZh)}" class="badge badge-phylo" title="按此瀏覽同目 (${esc(ordEn)}) 的親緣植物">🌿 ${esc(ordZh || ordEn)}${ordEn && ordZh ? ` ${esc(ordEn)}` : ''}</a>`;
+        })()}
         ${detail.native === '原生' ? `<span class="badge badge-native">香港原生</span>` : detail.native ? `<span class="badge badge-exotic">${esc(detail.native)}</span>` : ''}
         ${detail.cap96 ? `<span class="badge badge-protected">⚖️ Cap 96 保護植物</span>` : ''}
         ${detail.cap586 ? `<span class="badge badge-protected">⚖️ Cap 586 瀕危物種</span>` : ''}
@@ -374,6 +385,7 @@ export async function renderDetailView(root, rank, id, params) {
     </div>
 
     ${guideHtml}
+    ${vaultOpen && !isFernTaxon ? `<div id="floral-diagram-slot">${state.floralDiagrams ? renderFloralDiagramCard(rank, detail, resolveFloralDiagramForTaxon(rank, detail), regKey) : ''}</div>` : ''}
     ${twFernHtml}
     ${hkPoisonHtml}
     ${hkHerbHtml}
@@ -587,6 +599,92 @@ export async function renderDetailView(root, rank, id, params) {
   });
   if (hkInsectsInfo?.hasDirect) {
     wireHkInsectsCard(root, hkInsectsInfo);
+  }
+
+  // v3.21.0: Lazy-hydrate 《Floral Diagrams》(Ronse De Craene, 2022) 3-tier Floral Diagram & Formula Card
+  if (vaultOpen && !isFernTaxon) {
+    const fdSlot = root.querySelector('#floral-diagram-slot');
+    const hydrateFdCard = (slotEl) => {
+      if (!slotEl || !slotEl.isConnected) return;
+      const card = slotEl.querySelector('.fd-card');
+      if (!card) return;
+      const loadVisibleFdImgs = () => {
+        if (card.classList.contains('is-collapsed')) return;
+        card.querySelectorAll('[data-fd-img-slot]').forEach((imgSlot) => {
+          if (imgSlot.dataset.loaded) return;
+          imgSlot.dataset.loaded = '1';
+          const key = imgSlot.dataset.fdImgSlot;
+          const cap = imgSlot.dataset.fdCap || 'Floral Diagram';
+          getFloralDiagramImage(key).then((src) => {
+            if (!imgSlot.isConnected) return;
+            if (!src) {
+              imgSlot.innerHTML = `<div style="font-size:0.78rem; color:var(--ink-3); padding:10px;">未能載入花圖式</div>`;
+              return;
+            }
+            imgSlot.innerHTML = `<img src="${src}" alt="${esc(cap)}" class="fd-figure-img" loading="lazy" />`;
+            imgSlot.querySelector('img')?.addEventListener('click', () => openLightbox(src, cap));
+          });
+        });
+      };
+      // Bind collapse/expand (uses local state for inherited collapsed-by-default cards so user's click loads images immediately!)
+      const head = card.querySelector('[data-fd-toggle]');
+      if (head && !head.dataset.bound) {
+        head.dataset.bound = '1';
+        const doFdToggle = (e) => {
+          if (e.target.closest('a, button, input, select, [data-no-toggle]')) return;
+          const nextCol = !card.classList.contains('is-collapsed');
+          card.classList.toggle('is-collapsed', nextCol);
+          head.setAttribute('aria-expanded', String(!nextCol));
+          const chev = head.querySelector('.collapse-chevron');
+          if (chev) chev.textContent = nextCol ? '▸ 展開睇花圖式' : '▾ 收合';
+          if (!nextCol) loadVisibleFdImgs();
+        };
+        head.addEventListener('click', doFdToggle);
+        head.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doFdToggle(e); }
+        });
+      }
+      // Bind Table 3.1 Symbol Legend Lightbox button
+      card.querySelectorAll('[data-fd-sym-tbl]').forEach((btn) => {
+        if (btn.dataset.bound) return;
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const tblKey = btn.dataset.fdSymTbl || '82573tbl3_1';
+          const tblTitle = btn.dataset.fdSymTitle || 'Table 3.1 · Floral Diagram Symbols (花圖式標準符號圖例)';
+          const orig = btn.textContent;
+          btn.textContent = '⏳ 載入圖例…';
+          const src = await getFloralDiagramImage(tblKey);
+          btn.textContent = orig;
+          if (src) openLightbox(src, tblTitle);
+          else showToast('暫未能載入符號圖例', 2000);
+        });
+      });
+      // Bind double-click English dictionary lookup on morphology narrative
+      card.querySelectorAll('.fd-summary-en').forEach((el) => {
+        el.addEventListener('dblclick', (ev) => {
+          if (ev.target.closest('a, button')) return;
+          const w = extractWordAtEvent(ev);
+          if (w) openDictModal(w, { mode: 'en' });
+        });
+      });
+      loadVisibleFdImgs();
+    };
+
+    if (state.floralDiagrams) {
+      hydrateFdCard(fdSlot);
+    } else if (fdSlot) {
+      getFloralDiagrams().then(() => {
+        if (!fdSlot.isConnected) return;
+        const resolved = resolveFloralDiagramForTaxon(rank, detail);
+        if (!resolved) {
+          fdSlot.remove();
+          return;
+        }
+        fdSlot.innerHTML = renderFloralDiagramCard(rank, detail, resolved, regKey);
+        hydrateFdCard(fdSlot);
+      });
+    }
   }
 
   // v3.16.0: Lazy-decrypt & display crisp B&W botanical frond/sori line drawing for Taiwan Fern Guides
@@ -1675,6 +1773,111 @@ function renderChildrenList(rank, detail, regKey) {
       </section>`;
   }
   return '';
+}
+
+// ---------------- v3.21.0: Floral Diagrams (Ronse De Craene, 2022) 3-Tier Reference Card ----------------
+function renderFloralDiagramCard(rank, detail, resolved, regKey) {
+  if (!resolved || !resolved.primaryMonograph) return '';
+  const pm = resolved.primaryMonograph;
+  const isDefaultOpen = !!resolved.defaultExpanded;
+  const collapsed = !isDefaultOpen;
+  const diags = (resolved.matchedDiagrams || []).slice(0, 8);
+  // Group multi-panel entries sharing the same figure plate (e.g. Fig. 9.15 A & B) so each plate renders ONCE cleanly!
+  const groupedPlates = [];
+  const plateByImg = new Map();
+  for (const entry of diags) {
+    const ik = entry.diagram.imgKey;
+    if (!plateByImg.has(ik)) {
+      const grp = { imgKey: ik, figLabel: entry.diagram.figLabel, caption: entry.diagram.caption, monograph: entry.monograph, items: [] };
+      plateByImg.set(ik, grp);
+      groupedPlates.push(grp);
+    }
+    plateByImg.get(ik).items.push(entry.diagram);
+  }
+  const tbl3 = resolved.symbolTables?.tbl3_1 || { imgKey: '82573tbl3_1', title: 'Table 3.1 · Floral Diagram Symbols (花圖式標準符號圖例)' };
+
+  // Collect concise preview formula(s) to display even when inherited family card is collapsed
+  const previewFormulas = [];
+  if (resolved.matchLevel !== 'family' && diags[0]?.diagram?.formulas?.length) {
+    previewFormulas.push({ lbl: diags[0].diagram.taxon || '實繪花程式', f: diags[0].diagram.formulas[0] });
+  }
+  for (const m of resolved.monographs || []) {
+    if (m.generalFormula && !previewFormulas.some((x) => x.f === m.generalFormula)) {
+      previewFormulas.push({ lbl: `${m.family} 通式`, f: m.generalFormula });
+    }
+  }
+  if (!previewFormulas.length && diags[0]?.diagram?.formulas?.length) {
+    previewFormulas.push({ lbl: diags[0].diagram.taxon || pm.family, f: diags[0].diagram.formulas[0] });
+  }
+
+  return `
+    <section class="card fd-card collapsible-sec ${collapsed ? 'is-collapsed' : ''}" id="sec-floral-diagram" style="margin-bottom:14px;">
+      <div class="collapsible-head" data-fd-toggle="1" role="button" tabindex="0" aria-expanded="${!collapsed}"
+        style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0; font-size:1.02rem; color:var(--primary);">🌸 花圖式與花程式（Floral Diagram）</h3>
+          <span class="badge ${resolved.badgeCls}">${esc(resolved.badge)}</span>
+          <span style="font-size:0.78rem; color:var(--ink-3);">${esc(pm.familyTitle || pm.family)} · ${groupedPlates.length} 幅圖版</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-sm btn-soft" data-no-toggle data-fd-sym-tbl="${esc(tbl3.imgKey)}" data-fd-sym-title="${esc(tbl3.title)}" title="查看 Ronse De Craene (2022) Table 3.1 花圖式符號標準對照表">📐 符號圖例 (Table 3.1)</button>
+          ${pm.secId ? `<a href="#/botany?sec=${encodeURIComponent(pm.secId)}" class="btn btn-sm" data-no-toggle title="跳轉至植物課堂閱讀原書本章全文">📖 原書全文 →</a>` : ''}
+          <span class="collapse-chevron">${collapsed ? '▸ 展開睇花圖式' : '▾ 收合'}</span>
+        </div>
+      </div>
+
+      ${previewFormulas.length ? `
+        <div class="fd-formula-strip">
+          ${previewFormulas.slice(0, 2).map((pf) => `
+            <div class="fd-formula-chip">
+              <span class="fd-formula-lbl">${esc(pf.lbl)}</span>
+              <span class="fd-formula-val">${formatFloralFormulaHtml(pf.f)}</span>
+            </div>`).join('')}
+        </div>` : ''}
+
+      <div class="collapsible-body" style="margin-top:10px;">
+        ${resolved.matchLevel === 'family' && rank !== 'family' ? `
+          <div style="font-size:0.79rem; color:var(--ink-3); margin-bottom:8px;">
+            💡 原書並未單獨繪製本${rank === 'genus' ? '屬' : '種'}，以下提供所屬現代科 <strong>${esc(pm.family)}</strong> 的代表花圖式與通式作為花部結構學習參考。
+          </div>` : ''}
+
+        ${groupedPlates.length ? `
+          <div class="fd-figure-grid">
+            ${groupedPlates.map((plate) => {
+              const taxaLabel = plate.items.map((d) => d.taxon).filter(Boolean).join(' · ');
+              const capFull = `${plate.figLabel}${taxaLabel ? ` · ${taxaLabel}` : ''} (${plate.monograph.familyTitle || plate.monograph.family})`;
+              return `
+                <figure class="fd-figure-card">
+                  <div class="fd-img-frame" data-fd-img-slot="${esc(plate.imgKey)}" data-fd-cap="${esc(plate.caption || capFull)}">
+                    <div class="botany-figure-loading">⏳ 載入高清花圖式…</div>
+                  </div>
+                  <figcaption class="fd-fig-cap">
+                    <div style="font-weight:700; color:var(--primary); font-size:0.86rem; margin-bottom:4px;">
+                      ${esc(plate.figLabel)}${plate.items.length === 1 && plate.items[0].taxon ? ` · <em>${esc(plate.items[0].taxon)}</em>` : ''}
+                    </div>
+                    ${plate.items.map((d) => `
+                      <div style="margin-bottom:4px;">
+                        ${plate.items.length > 1 && d.taxon ? `<div style="font-size:0.78rem; font-weight:700; color:var(--ink-2);"><em>${esc(d.taxon)}</em></div>` : ''}
+                        ${(d.formulas || []).map((f) => `<div class="fd-formula-line is-compact">${formatFloralFormulaHtml(f)}</div>`).join('')}
+                      </div>`).join('')}
+                    ${plate.caption ? `<div style="font-size:0.76rem; color:var(--ink-3); margin-top:4px; line-height:1.45;">${esc(plate.caption)}</div>` : ''}
+                  </figcaption>
+                </figure>`;
+            }).join('')}
+          </div>` : ''}
+
+        ${pm.summary ? `
+          <div class="fd-summary-en" style="margin-top:10px; padding:10px 12px; border-radius:var(--radius-sm); background:var(--bg-alt); border:1px solid var(--border); font-size:0.83rem; line-height:1.58; color:var(--ink-2);">
+            <div style="font-weight:700; font-size:0.78rem; color:var(--primary); margin-bottom:4px;">📝 原書本科花部構造重點（<em>${esc(pm.familyTitle || pm.family)}</em> · ${esc(pm.order)}）</div>
+            ${esc(pm.summary).replace(/\n/g, '<br/><br/>')}
+          </div>` : ''}
+
+        <div style="font-size:0.74rem; color:var(--ink-3); margin-top:8px;">
+          出處：Louis P. Ronse De Craene, <em>Floral Diagrams: An Aid to Understanding Flower Morphology and Evolution</em> (2nd Ed., Cambridge University Press, 2022) · 點擊任一花圖式可全屏放大。
+        </div>
+      </div>
+    </section>
+  `;
 }
 
 // ---------------- Botanical Latin Etymology & Flower Lore Card (v3.4.0 + v3.8.0 Mabberley Authors) ----------------

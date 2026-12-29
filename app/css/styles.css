@@ -3724,6 +3724,164 @@ body.global-tap-dict main {
   border-color: #D97706;
   background: rgba(254, 243, 199, 0.45);
 }
+
+/* v3.21.0: Phylogenetic Browse Sort & Group Headers (GBIF × APG IV / PPG I) */
+.browse-sort-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.phylo-group-head {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 7px 12px;
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, rgba(30, 77, 59, 0.10), rgba(30, 77, 59, 0.03));
+  border-left: 4px solid var(--primary);
+}
+.phylo-group-head:first-child {
+  margin-top: 0;
+}
+[data-theme="dark"] .phylo-group-head {
+  background: linear-gradient(90deg, rgba(74, 222, 128, 0.14), rgba(74, 222, 128, 0.03));
+}
+.phylo-group-title {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--primary);
+}
+.phylo-group-sub {
+  font-size: 0.77rem;
+  color: var(--ink-3);
+  font-style: italic;
+}
+.badge-phylo {
+  background: rgba(30, 77, 59, 0.11);
+  color: var(--primary);
+  border: 1px solid rgba(30, 77, 59, 0.24);
+  text-decoration: none;
+}
+[data-theme="dark"] .badge-phylo {
+  background: rgba(74, 222, 128, 0.14);
+  color: #86EFAC;
+  border-color: rgba(74, 222, 128, 0.30);
+}
+
+/* v3.21.0: Floral Diagrams (Ronse De Craene, 2022) Cards, Formulas & High-Contrast Plate Frames */
+.fd-card {
+  border-left: 4px solid #BE185D;
+}
+.fd-formula-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+.fd-formula-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+}
+.fd-formula-lbl {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #BE185D;
+}
+[data-theme="dark"] .fd-formula-lbl {
+  color: #F472B6;
+}
+.fd-formula-val,
+.fd-formula-line {
+  font-family: "DejaVu Sans", "Cambria Math", "Segoe UI Symbol", system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+.fd-formula-line {
+  padding: 6px 10px;
+  margin: 6px 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border-left: 3px solid #BE185D;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.fd-formula-line.is-compact {
+  padding: 4px 8px;
+  margin: 5px 0 3px;
+  font-size: 0.82rem;
+}
+.fd-spec-line {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--primary);
+  margin: 8px 0 3px;
+}
+.fd-ovary-sup {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1.6px;
+}
+.fd-ovary-inf {
+  text-decoration: overline;
+  text-decoration-thickness: 1.6px;
+}
+.fd-ovary-half {
+  text-decoration: line-through;
+  text-decoration-thickness: 1.4px;
+}
+.fd-figure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+.fd-figure-card {
+  margin: 0;
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fd-img-frame {
+  background: #FFFFFF;
+  border-radius: 6px;
+  padding: 8px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 120px;
+}
+.fd-figure-img {
+  display: block;
+  max-width: 100%;
+  max-height: 460px;
+  width: auto;
+  height: auto;
+  border-radius: 4px;
+  background: #FFFFFF;
+  padding: 4px;
+  cursor: zoom-in;
+}
+.fd-fig-cap {
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
 [data-theme="dark"] .insect-reverse-chip:hover {
   background: rgba(217, 119, 6, 0.2);
 }

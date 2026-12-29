@@ -8,8 +8,10 @@
  */
 import {
   esc,
+  formatFloralFormulaHtml,
   getBotanyCourse,
   getBotanyFernsImage,
+  getFloralDiagramImage,
   getHkNaturalist,
   isBotanyRead,
   saveLocal,
@@ -312,7 +314,7 @@ function renderCourseOverview(root, course) {
     <div class="page-hero">
       <div>
         <h1>🌱 植物課堂 · <em>Botany for Gardeners</em> &amp; 香港植物專題</h1>
-        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》、<strong><em>Ferns: Lessons in Survival</em> (2025 圖解蕨類演化)</strong>、<strong>Edie (1978) 蕨類導論</strong>、<strong>Bentham (1861) 香港採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮專題</strong>、<strong>🇹🇼 郭城孟《台灣蕨類圖鑑 1–2 冊》導論與名詞解釋</strong>（共 <strong>${books.length} 本教材 · ${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
+        <p>收錄 Brian Capon《<em>Botany for Gardeners</em>》、<strong>🌸 <em>Floral Diagrams</em> (Ronse De Craene, 2022 · 14 章 203 幅花圖式)</strong>、<strong><em>Ferns: Lessons in Survival</em> (2025 圖解蕨類演化)</strong>、<strong>Edie (1978) 蕨類導論</strong>、<strong>Bentham (1861) 香港採集史</strong>、<strong>市政局《香港樹木彙編》🪵 樹皮專題</strong>、<strong>🇹🇼 郭城孟《台灣蕨類圖鑑 1–2 冊》導論與名詞解釋</strong>（共 <strong>${books.length} 本教材 · ${totalSec} 節</strong>），以及《<strong>The Hong Kong Naturalist</strong>》(1930–1941) 36 期全文庫！</p>
       </div>
       ${renderSubTabs('chapters', totalSec, glossCount)}
     </div>
@@ -447,8 +449,25 @@ function renderSectionReader(root, course, sec) {
     if (line.startsWith('[[SUBHEAD:') && line.endsWith(']]')) {
       return `<h3 class="botany-subhead">${esc(line.slice(10, -2).trim())}</h3>`;
     }
+    if (line.startsWith('[[SPEC:') && line.endsWith(']]')) {
+      return `<div class="fd-spec-line">${esc(line.slice(7, -2).trim())}</div>`;
+    }
+    if (line.startsWith('[[FORMULA:') && line.endsWith(']]')) {
+      return `<div class="fd-formula-line">${formatFloralFormulaHtml(line.slice(10, -2).trim())}</div>`;
+    }
     if (line.startsWith('[[CAPTION:') && line.endsWith(']]')) {
       return `<p class="botany-caption">${esc(line.slice(10, -2).trim())}</p>`;
+    }
+    if (line.startsWith('[[FDIMG:') && line.endsWith(']]')) {
+      const inner = line.slice(8, -2);
+      const sep = inner.indexOf('|');
+      const imgKey = (sep >= 0 ? inner.slice(0, sep) : inner).trim();
+      const cap = (sep >= 0 ? inner.slice(sep + 1) : '').trim();
+      return `
+        <figure class="botany-figure-box fd-classroom-fig" data-fd-img="${esc(imgKey)}" data-fd-cap="${esc(cap)}">
+          <div class="botany-figure-loading">⏳ 正在載入高清花圖式／符號圖表…</div>
+          ${cap ? `<figcaption class="botany-figure-cap">${esc(cap)}</figcaption>` : ''}
+        </figure>`;
     }
     if (line.startsWith('[[IMG:') && line.endsWith(']]')) {
       const inner = line.slice(6, -2);
@@ -465,9 +484,9 @@ function renderSectionReader(root, course, sec) {
   };
 
   const linkedTaxaHtml = (sec.taxa && sec.taxa.length) ? `
-    <section class="botany-taxa-strip" aria-label="本節提及的本 App 蕨類科屬種">
+    <section class="botany-taxa-strip" aria-label="本節提及的本 App 植物科屬種">
       <div class="botany-taxa-head">
-        <strong>🔗 本節提及的本 App 蕨類科屬種（${sec.taxa.length}）</strong>
+        <strong>🔗 本節提及的本 App 植物科屬種（${sec.taxa.length}）</strong>
         <span style="font-size:0.75rem; color:var(--ink-3);">點擊直達圖鑑雙語詳情頁</span>
       </div>
       <div class="pill-bar" style="gap:6px; margin-top:7px;">
@@ -581,6 +600,31 @@ function renderSectionReader(root, course, sec) {
   });
 
   bindProseDictLookup(root.querySelector('#botany-prose-box'), tapDict);
+
+  // Lazy-decrypt & display compressed WebP floral diagrams inside Book #7 (Floral Diagrams 2022)
+  const fdFigEls = Array.from(root.querySelectorAll('figure[data-fd-img]'));
+  if (fdFigEls.length) {
+    for (const fig of fdFigEls) {
+      const key = fig.dataset.fdImg;
+      const cap = fig.dataset.fdCap || sec.t;
+      getFloralDiagramImage(key).then((src) => {
+        if (!fig.isConnected) return;
+        const loadEl = fig.querySelector('.botany-figure-loading');
+        if (!src) {
+          if (loadEl) loadEl.remove();
+          return;
+        }
+        const img = document.createElement('img');
+        img.src = src;
+        img.alt = cap;
+        img.className = 'botany-figure-img fd-figure-img';
+        img.loading = 'lazy';
+        img.addEventListener('click', () => openLightbox(src, cap));
+        if (loadEl) loadEl.replaceWith(img);
+        else fig.prepend(img);
+      });
+    }
+  }
 
   // Lazy-decrypt & display compressed botanical plates/diagrams inside Book #6 (Ferns: Lessons in Survival)
   const figEls = Array.from(root.querySelectorAll('figure[data-bf-img]'));

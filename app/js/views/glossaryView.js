@@ -259,6 +259,7 @@ function renderEnglishDictView(root, dict, dictCount, latinCount) {
         <button type="button" class="pill ${ui.dictSource === 'CSIRO' ? 'active' : ''}" data-dsrc="CSIRO">Illustrated Plant Glossary (${(stats.csiroRaw || 0).toLocaleString()})</button>
         <button type="button" class="pill ${ui.dictSource === 'BotanyIllus' ? 'active' : ''}" data-dsrc="BotanyIllus">Botany Illustrated (${stats.botanyIllusRaw || 0})</button>
         ${stats.edieFernTerms ? `<button type="button" class="pill ${ui.dictSource === 'Edie1978' ? 'active' : ''}" data-dsrc="Edie1978">🌿 Edie Ferns 1978 (${stats.edieFernTerms})</button>` : ''}
+        ${stats.floralDiagramsTerms ? `<button type="button" class="pill ${ui.dictSource === 'FloralDiagrams2022' ? 'active' : ''}" data-dsrc="FloralDiagrams2022">🌸 Floral Diagrams 2022 (${stats.floralDiagramsTerms})</button>` : ''}
         <button type="button" class="pill ${ui.dictSource === 'zh' ? 'active' : ''}" data-dsrc="zh">🈶 附中文對照 (${stats.zhLinked || 0})</button>
       </div>
 

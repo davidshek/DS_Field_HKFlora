@@ -68,6 +68,8 @@ from hk_outdoor_fetcher import compile_hk_outdoor_and_habitat  # noqa: E402
 from tw_ferns_ocr_parser import parse_tw_ferns  # noqa: E402
 from ferns_survival_parser import parse_ferns_survival  # noqa: E402
 from hk_insects_parser import parse_hk_insects  # noqa: E402
+from floral_diagrams_parser import parse_floral_diagrams  # noqa: E402
+from gbif_phylo_order import build_gbif_phylo_map  # noqa: E402
 from quick_id_extractor import (  # noqa: E402
     aggregate_taxon_profile,
     extract_plant_sex,
@@ -86,6 +88,7 @@ from vault_crypto import (  # noqa: E402
 )
 from cuhk_urls_config import CUHK_VERIFIED_URLS  # noqa: E402
 from apg4_config import (  # noqa: E402
+    FOHK_FAMILY_DEFAULT_MODERN,
     FOHK_FAMILY_SYSTEM,
     MODERN_FAMILY_ZH,
     resolve_modern_family,
@@ -3548,7 +3551,139 @@ def main() -> None:
     # v3.18.0 (Phase 22): AFCD Checklist of Insects of Hong Kong 2nd Ed. (2025) -> vault_hk_insects.enc!
     hk_insects_data = parse_hk_insects(kub_fams_all, kub_gens_all, all_sps_with_tw, REF_DIR)
 
-    # 3) Merge Edie (1978) Fern Glossary into vault_en_dict.enc (`Edie1978` source tag)
+    # v3.21.0 (Phase 25): 《Floral Diagrams》(2nd Ed., 2022 EPUB) -> Book #7 in vault_botany.enc + vault_floral_diagrams.enc + vault_floral_imgs.enc!
+    fd_parts, floral_diagrams_data, floral_imgs_data, fd_glossary = parse_floral_diagrams(
+        kub_fams_all, kub_gens_all, all_sps_with_tw,
+        fohk_to_modern=FOHK_FAMILY_DEFAULT_MODERN, ref_dir=REF_DIR
+    )
+    fd_st = floral_diagrams_data["stats"]
+    print(
+        f"      Floral Diagrams (Ronse De Craene, 2022): {fd_st['chapters']} chapters, {fd_st['sections']} sections "
+        f"({fd_st['words']:,} words), {fd_st['monographs']} family monographs, {fd_st['images']} WebP diagrams, "
+        f"{fd_st['glossaryTerms']} glossary terms | HK matched: {fd_st['matchedHkFams']}F / {fd_st['matchedHkGens']}G / {fd_st['matchedHkSps']}S "
+        f"in {fd_st['parseSeconds']}s"
+    )
+    for fdp in fd_parts:
+        if fdp.get("chapters"):
+            botany_course_data["parts"].append(fdp)
+
+    botany_course_data["stats"]["parts"] = len(botany_course_data["parts"])
+    botany_course_data["stats"]["chapters"] = sum(len(p["chapters"]) for p in botany_course_data["parts"])
+    botany_course_data["stats"]["sections"] = sum(len(c["sections"]) for p in botany_course_data["parts"] for c in p["chapters"])
+    botany_course_data["stats"]["books"] = len({p.get("bookId", "capon") for p in botany_course_data["parts"]})
+
+    # v3.21.0 (Phase 25): GBIF Backbone × PPG I / Christenhusz / APG IV linear phylogenetic sort keys
+    all_phylo_fams: set[str] = set(MODERN_FAMILY_ZH.keys())
+    for f_i in families_index_out:
+        if f_i.get("sci"):
+            all_phylo_fams.add(f_i["sci"])
+        for af in (f_i.get("apgList") or []):
+            if af:
+                all_phylo_fams.add(af)
+    for f_cn in cn_new_fams_idx:
+        if f_cn.get("sci"):
+            all_phylo_fams.add(f_cn["sci"])
+    for g_i in genera_index_out:
+        if g_i.get("apg"):
+            all_phylo_fams.add(g_i["apg"])
+    for s_i in species_index_out:
+        if s_i.get("apg"):
+            all_phylo_fams.add(s_i["apg"])
+
+    gbif_phylo = build_gbif_phylo_map(sorted(all_phylo_fams), ref_dir=REF_DIR)
+    fam_sci_by_id = {f_i["id"]: f_i["sci"] for f_i in families_index_out}
+    for f_cn in cn_new_fams_idx:
+        fam_sci_by_id[f_cn["id"]] = f_cn["sci"]
+
+    def _lookup_phylo(fam_sci_cand: str, fallback_fid: str = "", is_fungus: bool = False) -> dict[str, Any]:
+        if is_fungus:
+            return {"p": 95001, "ord": "Agaricales", "ordZh": "傘菌目", "clade": "Fungi", "cladeZh": "真菌界"}
+        for cand in (fam_sci_cand, fam_sci_by_id.get(fallback_fid, "")):
+            k = (cand or "").strip().split()[0].lower() if cand else ""
+            if k and k in gbif_phylo:
+                return gbif_phylo[k]
+        return {"p": 89000, "ord": "Incertae sedis", "ordZh": "位置未定", "clade": "Other", "cladeZh": "其他"}
+
+    for f_i in families_index_out:
+        ph = _lookup_phylo(f_i.get("sci", ""))
+        f_i["p"] = ph["p"]
+        f_i["ord"] = ph["ord"]
+        f_i["ordZh"] = ph["ordZh"]
+        f_i["clade"] = ph["clade"]
+        f_i["cladeZh"] = ph["cladeZh"]
+        if f_i["id"] in families_detail_out:
+            families_detail_out[f_i["id"]]["order"] = ph["ord"]
+            families_detail_out[f_i["id"]]["orderZh"] = ph["ordZh"]
+            families_detail_out[f_i["id"]]["cladeZh"] = ph["cladeZh"]
+
+    for f_cn in cn_new_fams_idx:
+        ph = _lookup_phylo(f_cn.get("sci", ""))
+        f_cn["p"] = ph["p"]
+        f_cn["ord"] = ph["ord"]
+        f_cn["ordZh"] = ph["ordZh"]
+        f_cn["clade"] = ph["clade"]
+        f_cn["cladeZh"] = ph["cladeZh"]
+
+    for g_i in genera_index_out:
+        ph = _lookup_phylo(g_i.get("apg") or "", g_i.get("fid", ""))
+        g_i["p"] = ph["p"]
+        g_i["ord"] = ph["ord"]
+        g_i["ordZh"] = ph["ordZh"]
+        g_i["clade"] = ph["clade"]
+        g_i["cladeZh"] = ph["cladeZh"]
+        if g_i["id"] in genera_detail_out:
+            genera_detail_out[g_i["id"]]["order"] = ph["ord"]
+            genera_detail_out[g_i["id"]]["orderZh"] = ph["ordZh"]
+
+    for g_cn in cn_new_gens_idx:
+        ph = _lookup_phylo(g_cn.get("apg") or "", g_cn.get("fid", ""))
+        g_cn["p"] = ph["p"]
+        g_cn["ord"] = ph["ord"]
+        g_cn["ordZh"] = ph["ordZh"]
+        g_cn["clade"] = ph["clade"]
+        g_cn["cladeZh"] = ph["cladeZh"]
+
+    for s_i in species_index_out:
+        ph = _lookup_phylo(s_i.get("apg") or "", s_i.get("fid", ""))
+        s_i["p"] = ph["p"]
+        s_i["ord"] = ph["ord"]
+        s_i["ordZh"] = ph["ordZh"]
+        s_i["clade"] = ph["clade"]
+        s_i["cladeZh"] = ph["cladeZh"]
+
+    for f_k in vault_kfbg_families_idx:
+        ph = _lookup_phylo(f_k.get("sci", ""))
+        f_k["p"] = ph["p"]
+        f_k["ord"] = ph["ord"]
+        f_k["ordZh"] = ph["ordZh"]
+        f_k["clade"] = ph["clade"]
+        f_k["cladeZh"] = ph["cladeZh"]
+
+    for g_k in vault_kfbg_genera_idx:
+        ph = _lookup_phylo(g_k.get("apg") or "", g_k.get("fid", ""))
+        g_k["p"] = ph["p"]
+        g_k["ord"] = ph["ord"]
+        g_k["ordZh"] = ph["ordZh"]
+        g_k["clade"] = ph["clade"]
+        g_k["cladeZh"] = ph["cladeZh"]
+
+    for extra_sp_list in (
+        vault_kfbg_species_idx,
+        hktree_new_sp_index,
+        poison_new_sp_index,
+        herbs_new_sp_index,
+        omnibus_data.get("newSpeciesIndex", []),
+        tw_ferns_data.get("newSpeciesIndex", []),
+    ):
+        for s_i in extra_sp_list:
+            ph = _lookup_phylo(s_i.get("apg") or "", s_i.get("fid", ""), is_fungus=bool(s_i.get("isFungus")))
+            s_i["p"] = ph["p"]
+            s_i["ord"] = ph["ord"]
+            s_i["ordZh"] = ph["ordZh"]
+            s_i["clade"] = ph["clade"]
+            s_i["cladeZh"] = ph["cladeZh"]
+
+    # 3) Merge Edie (1978) Fern Glossary & Ronse De Craene (2022) Floral Diagrams Glossary into vault_en_dict.enc
     dict_by_key = {e["t"].lower(): e for e in botanical_dict.get("entries", [])}
     edie_gloss_added = 0
     edie_gloss_enriched = 0
@@ -3564,10 +3699,27 @@ def main() -> None:
             botanical_dict["entries"].append(new_e)
             dict_by_key[k] = new_e
             edie_gloss_added += 1
+
+    fd_gloss_added = 0
+    fd_gloss_enriched = 0
+    for ge in fd_glossary:
+        k = ge["term"].lower()
+        if k in dict_by_key:
+            defs = dict_by_key[k].setdefault("defs", [])
+            if not any(d.get("s") == "FloralDiagrams2022" for d in defs):
+                defs.append({"s": "FloralDiagrams2022", "d": ge["def"]})
+                fd_gloss_enriched += 1
+        else:
+            new_e = {"t": ge["term"], "a": [], "defs": [{"s": "FloralDiagrams2022", "d": ge["def"]}], "zh": ""}
+            botanical_dict["entries"].append(new_e)
+            dict_by_key[k] = new_e
+            fd_gloss_added += 1
+
     botanical_dict["entries"].sort(key=lambda e: e["t"].lower())
     botanical_dict["stats"]["totalTerms"] = len(botanical_dict["entries"])
     botanical_dict["stats"]["edieFernTerms"] = edie_gloss_added + edie_gloss_enriched
-    print(f"      Merged Edie (1978) Fern Glossary into vault_en_dict.enc: +{edie_gloss_added} new, {edie_gloss_enriched} enriched")
+    botanical_dict["stats"]["floralDiagramsTerms"] = fd_gloss_added + fd_gloss_enriched
+    print(f"      Merged Glossaries into vault_en_dict.enc: Edie (+{edie_gloss_added} new, {edie_gloss_enriched} enriched) | Floral Diagrams (+{fd_gloss_added} new, {fd_gloss_enriched} enriched)")
 
     # 4) Pack 3 Classic English HK Floras into dedicated lazy-loaded vault_hk_classics.enc
     vault_hk_classics_payload = {
@@ -3701,6 +3853,12 @@ def main() -> None:
             "fernsSurvivalSections": fs_st["sections"],
             "fernsSurvivalImages": fs_st["images"],
             "fernsSurvivalLinkedTaxa": fs_st["linkedTaxa"],
+            "floralDiagramsMonographs": fd_st["monographs"],
+            "floralDiagramsImages": fd_st["images"],
+            "floralDiagramsHkFams": fd_st["matchedHkFams"],
+            "floralDiagramsHkGens": fd_st["matchedHkGens"],
+            "floralDiagramsHkSps": fd_st["matchedHkSps"],
+            "floralDiagramsGlossary": fd_st["glossaryTerms"],
         },
         "treeWalkBySp": outdoor_kfbg_links["treeWalkBySp"],
         "ovtBySp": outdoor_kfbg_links["ovtBySp"],
@@ -3926,7 +4084,7 @@ def main() -> None:
 
     # Encrypt private reference vaults (AES-256-CTR + HMAC-SHA256 + gzip)
     sizes["vault_check.enc"] = encrypt_json_to_vault(
-        {"ok": True, "v": "3.20.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
+        {"ok": True, "v": "3.21.0"}, OUT_DIR / "vault_check.enc", vault_enc_key, vault_mac_key, vault_salt
     )
     sizes["vault_kfbg.enc"] = encrypt_json_to_vault(
         vault_kfbg_payload, OUT_DIR / "vault_kfbg.enc", vault_enc_key, vault_mac_key, vault_salt
@@ -3976,6 +4134,12 @@ def main() -> None:
     sizes["vault_hk_insects.enc"] = encrypt_json_to_vault(
         hk_insects_data, OUT_DIR / "vault_hk_insects.enc", vault_enc_key, vault_mac_key, vault_salt
     )
+    sizes["vault_floral_diagrams.enc"] = encrypt_json_to_vault(
+        floral_diagrams_data, OUT_DIR / "vault_floral_diagrams.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
+    sizes["vault_floral_imgs.enc"] = encrypt_json_to_vault(
+        floral_imgs_data, OUT_DIR / "vault_floral_imgs.enc", vault_enc_key, vault_mac_key, vault_salt
+    )
 
     chunk_files = []
     for ci, ch in enumerate(pub_species_chunks):
@@ -3988,7 +4152,7 @@ def main() -> None:
     pub_hk_sps = [s for s in pub_species_index if s["hk"]]
 
     meta = {
-        "appVersion": "3.20.0",
+        "appVersion": "3.21.0",
         "version": time.strftime("%Y%m%d.%H%M%S"),
         "stats": {
             "hkFamilies": len(pub_hk_fams),
@@ -4033,6 +4197,8 @@ def main() -> None:
             "data/vault_tw_fern_drawings.enc",
             "data/vault_botany_ferns_imgs.enc",
             "data/vault_hk_insects.enc",
+            "data/vault_floral_diagrams.enc",
+            "data/vault_floral_imgs.enc",
             "data/families.json",
             "data/genera.json",
             *chunk_files,

@@ -155,7 +155,7 @@ function openSettingsDialog() {
       </label>
 
       <div style="background:var(--bg-alt); padding:12px; border-radius:8px; font-size:0.83rem;">
-        <strong>資料庫統計（v${state.meta?.appVersion || '3.20.0'} · ${state.meta?.version || ''}）</strong><br/>
+        <strong>資料庫統計（v${state.meta?.appVersion || '3.21.0'} · ${state.meta?.version || ''}）</strong><br/>
         • 香港植物：${displayFams} 科（${st.hkFamiliesBoth} 科雙語） · ${displayGens} 屬（${st.hkGeneraBoth} 屬雙語） · ${displaySps} 種（${st.hkSpeciesBoth} 種雙語）<br/>
         ${unlocked ? `
         • 🌿 香港蕨類誌 (KFBG 2003 核對版)：${vs.kfbgExcelSpecies || vs.kfbgFernSpecies} 種名錄 · 🇹🇼 台灣蕨類名對照 ${vs.taiwanFernMatched || 0} 種 · 58 對分科檢索 ＋ ${vs.kfbgFernFamKeys} 科分屬 ＋ ${vs.kfbgFernGenKeys} 屬分種檢索<br/>
@@ -170,7 +170,8 @@ function openSettingsDialog() {
         • 🌍 Kubitzki 15 冊《The Families and Genera of Vascular Plants》：涵蓋 ${vs.kubitzkiFamilies || 0} 科（香港 ${vs.kubitzkiHkFamilies || 0} 科 · ${vs.kubitzkiKeys || 0} 科英文分屬檢索表）及 ${vs.kubitzkiGenera || 0} 屬（香港 ${vs.kubitzkiHkGenera || 0} 屬）<br/>
         • 📘 Mabberley's Plant-Book (4th ed.)：${(vs.mabEntries || 0).toLocaleString()} 條世界科屬／異名／俗名 ＋ ${(vs.mabAuthors || 0).toLocaleString()} 位命名人縮寫 ＋ ${vs.mabAbbrevs || 0} 條縮寫<br/>
         • ✝️ 聖經植物詞典 (A Dictionary of Bible Plants)：${vs.biblePlants || 87} 種聖經植物原著考據、希伯來／希臘詞源與經文引用<br/>
-        • 🌱 植物課堂（${vs.botanyBooks || 6} 本教材）：${vs.botanyChapters || 29} 章 ${vs.botanySections || 188} 節（含 <em>Botany for Gardeners</em> · <em>Ferns: Lessons in Survival</em> 2025 [${vs.fernsSurvivalImages || 66} 幅圖版] · Edie 1978 · Bentham 1861 · 市政局樹皮 · 台灣蕨類導論）＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
+        • 🌱 植物課堂（${vs.botanyBooks || 7} 本教材）：${vs.botanyChapters || 43} 章 ${vs.botanySections || 239} 節（含 <em>Botany for Gardeners</em> · 🌸 <em>Floral Diagrams</em> 2022 [${vs.floralDiagramsImages || 203} 幅花圖式] · <em>Ferns: Lessons in Survival</em> 2025 [${vs.fernsSurvivalImages || 66} 幅圖版] · Edie 1978 · Bentham 1861 · 市政局樹皮 · 台灣蕨類導論）＋ ${vs.botanyGlossary || 384} 條書尾詞表<br/>
+        • 🌸 《Floral Diagrams》(Ronse De Craene, CUP 2022 第 2 版)：${vs.floralDiagramsMonographs || 177} 個科／亞科花圖式專節（直接配對香港 ${vs.floralDiagramsHkFams || 157} 科 · ${vs.floralDiagramsHkGens || 97} 屬 · ${vs.floralDiagramsHkSps || 29} 種，並三級承繼覆蓋全港被子植物科屬種詳情頁 ＋ Table 3.1 符號圖例 ＋ ${vs.floralDiagramsGlossary || 280} 條花形態術語併入詞典）<br/>
         • 📜 The Hong Kong Naturalist (1930–1941)：${vs.hkNatIssues || 36} 期 ${vs.hkNatArticles || 443} 篇全文（${vs.hkNatBotanyArticles || 96} 篇植物 · 連結 ${vs.hkNatLinkedTaxa || 693} 個香港植物）<br/>
         • 🗺️ 香港郊野與官方樹木圖資（${vs.hkOutdoorLayers || 37} 個政府空間數據集 · 集齊全港 11 個 CSDI 樹木 API）：${vs.hkHikingTrails || 168} 條遠足徑 · 📐 ${vs.hkTrigStations || 230} 座三角網測站（標高柱） · ${vs.hkTreeWalkPanels || 213} 塊樹木研習徑解說牌（${vs.hkTreeWalkSpecies || 88} 種） · ${vs.hkOvtTotal || 738} 棵古樹名木（${vs.hkOvtSpecies || 72} 種） · 🏞️ ${vs.hkDsdEcoRivers || 26} 條渠務署生態河道（雙向連結 ${vs.hkDsdEcoRiverSpecies || 783} 種河岸植物） · 🌲 ${(vs.hkAfcdOtherTreesTotal || 3563).toLocaleString()} 棵漁護署郊野其他場地樹 ＋ 🏢 ${(vs.hkHaLargeTreesTotal || 4371).toLocaleString()} 棵房委會公共屋邨大樹 ＋ 🌊 ${(vs.hkDsdTreesTotal || 3255).toLocaleString()} 棵渠務署樹 ＋ ${vs.hkCeddTreesTotal || 73} 棵土拓署樹（全部離線） · 🏝️ ${vs.hkMarineParks || 9} 個海岸公園 · ${(vs.hkDistancePosts || 1078).toLocaleString()} 支 UTM 標距柱 · 全港 ${vs.hkHabitatClasses || 16} 類離線生境地圖（${(vs.hkHabitatPolygons || 5614).toLocaleString()} 多邊形） · 聯網即查 ${(vs.hkLiveTreesTotal || 530651).toLocaleString()} 棵官方樹庫（含 ⛰️ 建築署人造斜坡 92,180 棵）<br/>
         • 🦋 香港昆蟲名錄（AFCD 2025 第二版 · 植物寄主生態）：涵蓋 ${vs.hkInsectsSpecies || 0} 種寄主植物（含 ${vs.hkInsectsButterflies || 0} 種蝴蝶幼蟲寄主 · ${vs.hkInsectsStoredSpp || 0} 種儲藏植物製品）＋ ${vs.hkInsectsGenera || 0} 個屬（Genus sp.）· ${(vs.hkInsectsUnique || 0).toLocaleString()} 種昆蟲（${vs.hkInsectsUniqueBf || 0} 種蝴蝶）· ${vs.hkInsectsEnemies || 0} 種天敵三級營養鏈<br/>
