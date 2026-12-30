@@ -12,9 +12,20 @@ export { isVaultUnlocked, lockVault };
 
 const LS_KEY = 'hk_flora_user_v1';
 const IDB_NAME = 'hk_flora_field_db';
-const IDB_VERSION = 2;
+const IDB_VERSION = 3;
 const IDB_STORE = 'sightings';
 const IDB_NOTES_STORE = 'field_notes';
+const IDB_TRIPS_STORE = 'trips';
+const LS_TRIPS_FALLBACK = 'hk_flora_trips_fallback_v1';
+
+export const TRIP_PHENOLOGY = [
+  { key: 'flowering', icon: '🌸', zh: '開花' },
+  { key: 'fruiting', icon: '🍒', zh: '結果' },
+  { key: 'spores', icon: '🌿', zh: '孢子囊' },
+  { key: 'seedling', icon: '🌱', zh: '幼苗' },
+  { key: 'deciduous', icon: '🍂', zh: '落葉／換葉' },
+  { key: 'bark', icon: '🪵', zh: '樹皮觀察' },
+];
 
 export const FIELD_NOTE_CATEGORIES = ['辨識技巧', '科屬對比', '行山路線', '攝影心得', '其他'];
 
@@ -114,6 +125,7 @@ export const state = {
   compareList: [],        // up to 3 species IDs for side-by-side field comparison
   sightings: [],          // Loaded from IndexedDB: [{ id, taxonId, rank, sci, zh, lat, lng, place, date, note, photos: [dataUrl], shots: [], traits: [] }]
   fieldNotes: [],         // Loaded from IndexedDB v2: [{ id, title, category, tags, content, photos, pinned, createdAt, updatedAt }]
+  trips: [],              // Loaded from IndexedDB v3 (v3.22.0): [{ id, date, title, location, companions, weather, notes, isActive, items: [...] }]
 };
 
 // ---------------- Utility Helpers ----------------
@@ -584,6 +596,9 @@ function openDb() {
       if (!db.objectStoreNames.contains(IDB_NOTES_STORE)) {
         db.createObjectStore(IDB_NOTES_STORE, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(IDB_TRIPS_STORE)) {
+        db.createObjectStore(IDB_TRIPS_STORE, { keyPath: 'id' });
+      }
     };
     req.onsuccess = () => {
       if (!settled) { settled = true; clearTimeout(timer); resolve(req.result); }
@@ -781,6 +796,519 @@ export async function togglePinFieldNote(id) {
   return !cur.pinned;
 }
 
+// ---------------- v3.22.0: Field Botany Trip Log (IndexedDB v3 + Portable JSON/MD/CSV + Lossless Merge) ----------------
+function sortTrips(arr) {
+  return arr.sort((a, b) => {
+    if (!!a.isActive !== !!b.isActive) return a.isActive ? -1 : 1;
+    const dc = String(b.date || '').localeCompare(String(a.date || ''));
+    if (dc !== 0) return dc;
+    return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+  });
+}
+
+function normalizeTripItem(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const spId = String(raw.spId || '').trim();
+  const spObj = spId ? state.spById.get(spId) : null;
+  const sci = String(raw.sci || (spObj ? (spObj.sShort || spObj.sci) : '') || '').trim();
+  const zh = String(raw.zh || (spObj ? taxonDisplayZh(spObj) : '') || '').trim();
+  if (!spId && !sci && !zh) return null;
+  const validPheno = new Set(TRIP_PHENOLOGY.map((p) => p.key));
+  const phenology = Array.from(
+    new Set((Array.isArray(raw.phenology) ? raw.phenology : []).filter((k) => validPheno.has(k)))
+  );
+  return {
+    spId,
+    sci,
+    zh,
+    phenology,
+    note: String(raw.note || '').trim(),
+    observer: String(raw.observer || '').trim(),
+    sightingId: String(raw.sightingId || '').trim(),
+    addedAt: Number(raw.addedAt) || Date.now(),
+  };
+}
+
+export function getTripItemKey(item) {
+  if (!item) return '';
+  if (item.spId) return `sp:${item.spId}`;
+  const s = normalizeSearch(item.sci || '');
+  if (s) return `sci:${s}`;
+  return `zh:${normalizeSearch(item.zh || '')}`;
+}
+
+function normalizeTripRecord(record) {
+  const now = Date.now();
+  const rawItems = Array.isArray(record.items) ? record.items : [];
+  const itemMap = new Map();
+  for (const r of rawItems) {
+    const it = normalizeTripItem(r);
+    if (!it) continue;
+    const k = getTripItemKey(it);
+    if (k && !itemMap.has(k)) itemMap.set(k, it);
+  }
+  return {
+    id: record.id || `trip_${now}_${Math.random().toString(36).slice(2, 7)}`,
+    date: String(record.date || new Date().toISOString().slice(0, 10)).slice(0, 10),
+    title: String(record.title || '').trim() || '未命名野外行程',
+    location: String(record.location || '').trim(),
+    companions: String(record.companions || '').trim(),
+    weather: String(record.weather || '').trim(),
+    notes: String(record.notes || '').trim(),
+    isActive: !!record.isActive,
+    items: Array.from(itemMap.values()),
+    createdAt: Number(record.createdAt) || now,
+    updatedAt: Number(record.updatedAt) || now,
+  };
+}
+
+function persistTripsFallback() {
+  try {
+    localStorage.setItem(LS_TRIPS_FALLBACK, JSON.stringify(state.trips));
+  } catch (_) {}
+}
+
+export async function loadTrips() {
+  try {
+    const db = await openDb();
+    const list = await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_TRIPS_STORE, 'readonly');
+      const req = tx.objectStore(IDB_TRIPS_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+    state.trips = sortTrips(list.map(normalizeTripRecord));
+    if (!state.trips.length) {
+      const raw = localStorage.getItem(LS_TRIPS_FALLBACK);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) {
+          state.trips = sortTrips(parsed.map(normalizeTripRecord));
+        }
+      }
+    }
+  } catch (_) {
+    try {
+      const raw = localStorage.getItem(LS_TRIPS_FALLBACK);
+      state.trips = raw ? sortTrips(JSON.parse(raw).map(normalizeTripRecord)) : [];
+    } catch (__) {
+      state.trips = [];
+    }
+  }
+  return state.trips;
+}
+
+export async function saveTrip(record) {
+  const item = normalizeTripRecord({ ...record, updatedAt: Date.now() });
+  // If marked active, clear isActive on all other trips cleanly
+  if (item.isActive) {
+    for (const t of state.trips) {
+      if (t.id !== item.id && t.isActive) {
+        t.isActive = false;
+        try {
+          const db = await openDb();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(IDB_TRIPS_STORE, 'readwrite');
+            tx.objectStore(IDB_TRIPS_STORE).put(t);
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (_) {}
+      }
+    }
+  }
+
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_TRIPS_STORE, 'readwrite');
+      tx.objectStore(IDB_TRIPS_STORE).put(item);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
+
+  const idx = state.trips.findIndex((t) => t.id === item.id);
+  if (idx >= 0) state.trips[idx] = item;
+  else state.trips.unshift(item);
+  sortTrips(state.trips);
+  persistTripsFallback();
+  return item;
+}
+
+export async function deleteTrip(id) {
+  try {
+    const db = await openDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(IDB_TRIPS_STORE, 'readwrite');
+      tx.objectStore(IDB_TRIPS_STORE).delete(id);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (_) {}
+  state.trips = state.trips.filter((t) => t.id !== id);
+  persistTripsFallback();
+}
+
+export async function setActiveTrip(id) {
+  const target = state.trips.find((t) => t.id === id);
+  if (!target) return null;
+  return saveTrip({ ...target, isActive: !target.isActive });
+}
+
+export function getActiveTrip() {
+  if (!state.trips.length) return null;
+  return state.trips.find((t) => t.isActive) || state.trips[0];
+}
+
+export function getTripsForSpecies(spId) {
+  if (!spId) return [];
+  return state.trips.filter((t) => (t.items || []).some((it) => it.spId === spId));
+}
+
+export async function addSpeciesToTrip(tripId, entry, { markSeen = true } = {}) {
+  const trip = state.trips.find((t) => t.id === tripId);
+  if (!trip) return null;
+  const norm = normalizeTripItem(entry);
+  if (!norm) return null;
+  const key = getTripItemKey(norm);
+  const nextItems = [...(trip.items || [])];
+  const existIdx = nextItems.findIndex((it) => getTripItemKey(it) === key);
+  let added = false;
+  if (existIdx >= 0) {
+    const cur = nextItems[existIdx];
+    nextItems[existIdx] = {
+      ...cur,
+      phenology: Array.from(new Set([...(cur.phenology || []), ...(norm.phenology || [])])),
+      note: norm.note ? (cur.note && !cur.note.includes(norm.note) ? `${cur.note}；${norm.note}` : norm.note) : cur.note,
+      observer: norm.observer || cur.observer,
+      sightingId: norm.sightingId || cur.sightingId,
+    };
+  } else {
+    nextItems.unshift(norm);
+    added = true;
+  }
+  const saved = await saveTrip({ ...trip, items: nextItems });
+  if (markSeen && norm.spId && !state.seen[norm.spId]) {
+    state.seen[norm.spId] = { date: trip.date || new Date().toISOString().slice(0, 10) };
+    saveLocal();
+  }
+  return { trip: saved, added };
+}
+
+export async function updateTripItem(tripId, itemKey, patch) {
+  const trip = state.trips.find((t) => t.id === tripId);
+  if (!trip) return null;
+  const nextItems = (trip.items || []).map((it) => {
+    if (getTripItemKey(it) !== itemKey) return it;
+    return normalizeTripItem({ ...it, ...patch });
+  }).filter(Boolean);
+  return saveTrip({ ...trip, items: nextItems });
+}
+
+export async function removeSpeciesFromTrip(tripId, itemKey) {
+  const trip = state.trips.find((t) => t.id === tripId);
+  if (!trip) return null;
+  const nextItems = (trip.items || []).filter((it) => getTripItemKey(it) !== itemKey && it.spId !== itemKey);
+  return saveTrip({ ...trip, items: nextItems });
+}
+
+export async function syncSameDaySightingsToTrip(tripId) {
+  const trip = state.trips.find((t) => t.id === tripId);
+  if (!trip) return { added: 0, totalMatched: 0 };
+  const sameDay = (state.sightings || []).filter((sg) => sg.date === trip.date && (sg.taxonId || sg.sci || sg.zh));
+  let added = 0;
+  const nextItems = [...(trip.items || [])];
+  const existKeys = new Set(nextItems.map(getTripItemKey));
+  for (const sg of sameDay) {
+    const it = normalizeTripItem({
+      spId: sg.rank === 'species' ? (sg.taxonId || '') : '',
+      sci: sg.sci || '',
+      zh: sg.zh || '',
+      note: [sg.place ? `📍${sg.place}` : '', sg.note || ''].filter(Boolean).join(' · '),
+      sightingId: sg.id,
+      addedAt: sg.ts || Date.now(),
+    });
+    if (!it) continue;
+    const k = getTripItemKey(it);
+    if (!existKeys.has(k)) {
+      existKeys.add(k);
+      nextItems.unshift(it);
+      added++;
+      if (it.spId && !state.seen[it.spId]) {
+        state.seen[it.spId] = { date: trip.date };
+      }
+    }
+  }
+  if (added > 0) {
+    saveLocal();
+    await saveTrip({ ...trip, items: nextItems });
+  }
+  return { added, totalMatched: sameDay.length };
+}
+
+function mergeDelimitedNames(a, b) {
+  const parts = `${a || ''},${b || ''}`
+    .split(/[,，、;；]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return Array.from(new Set(parts)).join('、');
+}
+
+function mergeNotesSmart(noteA, obsA, noteB, obsB) {
+  const a = String(noteA || '').trim();
+  const b = String(noteB || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.includes(b)) return a;
+  if (b.includes(a)) return b;
+  const tagB = obsB && obsB !== obsA ? `[${obsB}] ` : '';
+  return `${a} ｜ ${tagB}${b}`;
+}
+
+function parseTripPayloadFromJson(jsonText) {
+  const parsed = JSON.parse(jsonText);
+  if (!parsed || typeof parsed !== 'object') throw new Error('無效的 JSON 檔案');
+  if (parsed.app === 'hk-field-flora-trips' && Array.isArray(parsed.trips)) {
+    return parsed.trips;
+  }
+  if (parsed.app === 'hk-field-flora' && Array.isArray(parsed.trips)) {
+    return parsed.trips;
+  }
+  if (Array.isArray(parsed)) {
+    return parsed;
+  }
+  if (parsed.title && Array.isArray(parsed.items)) {
+    return [parsed];
+  }
+  throw new Error('檔案並非香港植物誌行程記錄 JSON 格式');
+}
+
+function findMatchingLocalTrip(incoming, localTrips) {
+  const byId = localTrips.find((t) => t.id === incoming.id);
+  if (byId) return byId;
+  const inDate = String(incoming.date || '').slice(0, 10);
+  const inTitle = normalizeSearch(incoming.title || '').replace(/\s+/g, '');
+  if (!inDate || !inTitle) return null;
+  return localTrips.find(
+    (t) => String(t.date || '').slice(0, 10) === inDate
+      && normalizeSearch(t.title || '').replace(/\s+/g, '') === inTitle
+  ) || null;
+}
+
+export function previewImportTripsJson(jsonTextList, { mode = 'merge' } = {}) {
+  const rawTrips = [];
+  for (const txt of jsonTextList || []) {
+    const arr = parseTripPayloadFromJson(txt);
+    for (const r of arr) rawTrips.push(normalizeTripRecord(r));
+  }
+  const simLocal = state.trips.map((t) => ({ ...t, items: [...(t.items || [])] }));
+  let newTrips = 0;
+  let mergedTrips = 0;
+  let addedPlants = 0;
+  let updatedPlants = 0;
+  const details = [];
+
+  for (const inc of rawTrips) {
+    const match = mode === 'merge' ? findMatchingLocalTrip(inc, simLocal) : null;
+    if (match) {
+      mergedTrips++;
+      const existMap = new Map(match.items.map((it) => [getTripItemKey(it), it]));
+      let addCnt = 0;
+      let updCnt = 0;
+      for (const it of inc.items) {
+        const k = getTripItemKey(it);
+        if (existMap.has(k)) {
+          updCnt++;
+        } else {
+          existMap.set(k, it);
+          match.items.push(it);
+          addCnt++;
+        }
+      }
+      addedPlants += addCnt;
+      updatedPlants += updCnt;
+      details.push({ action: 'merge', date: inc.date, title: inc.title, addCnt, updCnt, totalIn: inc.items.length });
+    } else {
+      newTrips++;
+      addedPlants += inc.items.length;
+      const copy = { ...inc, id: mode === 'new' ? `trip_new_${Math.random()}` : inc.id, items: [...inc.items] };
+      simLocal.push(copy);
+      details.push({ action: 'new', date: inc.date, title: inc.title, addCnt: inc.items.length, updCnt: 0, totalIn: inc.items.length });
+    }
+  }
+  return { totalIncoming: rawTrips.length, newTrips, mergedTrips, addedPlants, updatedPlants, details };
+}
+
+export async function importTripsJson(jsonTextList, { mode = 'merge', autoMarkSeen = false } = {}) {
+  const rawTrips = [];
+  for (const txt of jsonTextList || []) {
+    const arr = parseTripPayloadFromJson(txt);
+    for (const r of arr) rawTrips.push(normalizeTripRecord(r));
+  }
+  let newTrips = 0;
+  let mergedTrips = 0;
+  let addedPlants = 0;
+  let mergedPlants = 0;
+
+  for (const inc of rawTrips) {
+    const match = mode === 'merge' ? findMatchingLocalTrip(inc, state.trips) : null;
+    if (match) {
+      mergedTrips++;
+      const mergedItems = [...(match.items || [])];
+      const byKey = new Map(mergedItems.map((it, idx) => [getTripItemKey(it), idx]));
+      for (const it of inc.items) {
+        const k = getTripItemKey(it);
+        if (byKey.has(k)) {
+          const idx = byKey.get(k);
+          const cur = mergedItems[idx];
+          mergedItems[idx] = {
+            ...cur,
+            phenology: Array.from(new Set([...(cur.phenology || []), ...(it.phenology || [])])),
+            observer: mergeDelimitedNames(cur.observer, it.observer),
+            note: mergeNotesSmart(cur.note, cur.observer, it.note, it.observer),
+            sightingId: cur.sightingId || it.sightingId,
+          };
+          mergedPlants++;
+        } else {
+          byKey.set(k, mergedItems.length);
+          mergedItems.push(it);
+          addedPlants++;
+        }
+        if (autoMarkSeen && it.spId && !state.seen[it.spId]) {
+          state.seen[it.spId] = { date: inc.date || match.date };
+        }
+      }
+      await saveTrip({
+        ...match,
+        location: match.location || inc.location,
+        weather: match.weather || inc.weather,
+        companions: mergeDelimitedNames(match.companions, inc.companions),
+        notes: mergeNotesSmart(match.notes, '', inc.notes, inc.companions),
+        items: mergedItems,
+      });
+    } else {
+      newTrips++;
+      const freshId = mode === 'new' || state.trips.some((t) => t.id === inc.id)
+        ? `trip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+        : inc.id;
+      addedPlants += inc.items.length;
+      if (autoMarkSeen) {
+        for (const it of inc.items) {
+          if (it.spId && !state.seen[it.spId]) {
+            state.seen[it.spId] = { date: inc.date };
+          }
+        }
+      }
+      await saveTrip({ ...inc, id: freshId, isActive: false });
+    }
+  }
+  if (autoMarkSeen) saveLocal();
+  return { totalIncoming: rawTrips.length, newTrips, mergedTrips, addedPlants, mergedPlants };
+}
+
+export function exportTripsJson(tripIds = null) {
+  const idSet = Array.isArray(tripIds) && tripIds.length ? new Set(tripIds) : null;
+  const list = idSet ? state.trips.filter((t) => idSet.has(t.id)) : state.trips;
+  return JSON.stringify(
+    {
+      app: 'hk-field-flora-trips',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      tripCount: list.length,
+      trips: list,
+    },
+    null,
+    2
+  );
+}
+
+export function exportTripMarkdown(tripsInput) {
+  const list = Array.isArray(tripsInput) ? tripsInput : [tripsInput].filter(Boolean);
+  const phenoLbl = (keys) => (keys || [])
+    .map((k) => {
+      const p = TRIP_PHENOLOGY.find((x) => x.key === k);
+      return p ? `${p.icon}${p.zh}` : k;
+    })
+    .join(' ');
+  const lines = [];
+  for (const t of list) {
+    lines.push(`# 🥾 ${t.title}（${t.date}）`);
+    const meta = [
+      t.location ? `**地點／路線**：${t.location}` : '',
+      t.companions ? `**同行觀察者**：${t.companions}` : '',
+      t.weather ? `**天氣／生境**：${t.weather}` : '',
+      `**共記錄植物**：${(t.items || []).length} 種`,
+    ].filter(Boolean);
+    if (meta.length) lines.push(meta.join(' ｜ '));
+    if (t.notes) lines.push('', `> ${t.notes.replace(/\n/g, '\n> ')}`);
+    lines.push('');
+
+    // Group observed species by phylogenetic Family order!
+    const enriched = (t.items || []).map((it) => {
+      const sp = it.spId ? state.spById.get(it.spId) : null;
+      const fam = sp?.fid ? state.famById.get(sp.fid) : null;
+      return {
+        it,
+        p: typeof sp?.p === 'number' ? sp.p : 89000,
+        ordZh: sp?.ordZh || '',
+        famZh: sp?.apgZh || (fam ? taxonDisplayZh(fam) : '') || '其他／自訂',
+        famSci: sp?.apg || fam?.sci || '',
+      };
+    }).sort((a, b) => (a.p - b.p) || a.famSci.localeCompare(b.famSci, 'en') || (a.it.sci || '').localeCompare(b.it.sci || '', 'en'));
+
+    let lastFam = '';
+    for (const row of enriched) {
+      const famHdr = row.famSci ? `${row.famZh} (${row.famSci})` : row.famZh;
+      if (famHdr !== lastFam) {
+        lastFam = famHdr;
+        lines.push(`### 🌿 ${row.ordZh ? `${row.ordZh} · ` : ''}${famHdr}`);
+      }
+      const ph = phenoLbl(row.it.phenology);
+      const tail = [
+        ph ? `[${ph}]` : '',
+        row.it.note ? row.it.note : '',
+        row.it.observer ? `（記錄：${row.it.observer}）` : '',
+      ].filter(Boolean).join(' — ');
+      lines.push(`- **${row.it.zh || row.it.sci}** *${row.it.sci || ''}*${tail ? `：${tail}` : ''}`);
+    }
+    lines.push('', '---', '');
+  }
+  return lines.join('\n');
+}
+
+export function exportTripsCsv(tripsInput) {
+  const list = Array.isArray(tripsInput) ? tripsInput : [tripsInput].filter(Boolean);
+  const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const headers = ['行程日期', '行程名稱', '地點／路線', '同行者', '演化目', '科中文名', '科拉丁名', '植物中文名', '拉丁學名', '原生／外來', '物候狀態', '備註', '記錄人'];
+  const rows = [headers.map(csvEsc).join(',')];
+  for (const t of list) {
+    for (const it of t.items || []) {
+      const sp = it.spId ? state.spById.get(it.spId) : null;
+      const fam = sp?.fid ? state.famById.get(sp.fid) : null;
+      const ph = (it.phenology || [])
+        .map((k) => TRIP_PHENOLOGY.find((x) => x.key === k)?.zh || k)
+        .join('、');
+      rows.push([
+        t.date,
+        t.title,
+        t.location,
+        t.companions,
+        sp?.ordZh ? `${sp.ordZh} (${sp.ord || ''})` : '',
+        sp?.apgZh || (fam ? taxonDisplayZh(fam) : ''),
+        sp?.apg || fam?.sci || '',
+        it.zh || (sp ? taxonDisplayZh(sp) : ''),
+        it.sci || sp?.sShort || sp?.sci || '',
+        sp?.nat || '',
+        ph,
+        it.note || '',
+        it.observer || '',
+      ].map(csvEsc).join(','));
+    }
+  }
+  return '\uFEFF' + rows.join('\r\n');
+}
+
 export function exportUserBackup(includePhotos = true) {
   const sightingsExport = state.sightings.map((s) => ({
     ...s,
@@ -803,6 +1331,7 @@ export function exportUserBackup(includePhotos = true) {
       botanyRead: state.botanyRead,
       sightings: sightingsExport,
       fieldNotes: fieldNotesExport,
+      trips: state.trips,
     },
     null,
     2
@@ -836,6 +1365,9 @@ export async function importUserBackup(jsonText) {
     for (const n of parsed.fieldNotes) {
       await saveFieldNote(n);
     }
+  }
+  if (Array.isArray(parsed.trips) && parsed.trips.length) {
+    await importTripsJson([JSON.stringify({ app: 'hk-field-flora-trips', trips: parsed.trips })], { mode: 'merge' });
   }
 }
 
@@ -881,7 +1413,7 @@ export async function initStore() {
   state.genById = new Map(state.genera.map((g) => [g.id, g]));
   state.spById = new Map(state.species.map((s) => [s.id, s]));
 
-  await Promise.all([loadSightings(), loadFieldNotes()]);
+  await Promise.all([loadSightings(), loadFieldNotes(), loadTrips()]);
   if (isVaultUnlocked()) {
     await loadAndApplyKfbgVault();
   }

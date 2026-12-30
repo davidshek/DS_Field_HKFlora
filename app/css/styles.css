@@ -1042,12 +1042,19 @@ mark.hl {
 .form-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 560px) { .form-row-2 { grid-template-columns: 1fr; } }
 .field label { display: block; font-size: 0.82rem; font-weight: 700; color: var(--ink-2); margin-bottom: 4px; }
-.field input, .field textarea, .field select {
+.field input:not([type="checkbox"]):not([type="radio"]), .field textarea, .field select, .trip-inline-input {
   width: 100%;
   padding: 8px 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg);
+}
+.field input[type="checkbox"], .field input[type="radio"] {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--primary);
 }
 
 /* ---------------- Modals & Toast ---------------- */
@@ -3881,6 +3888,83 @@ body.global-tap-dict main {
 .fd-fig-cap {
   font-size: 0.8rem;
   line-height: 1.45;
+}
+
+/* v3.22.0: Field Botany Trip Log Cards, Quick-Add Modal & Checklist */
+.trip-card {
+  border-left: 4px solid var(--border);
+  transition: border-color 0.15s ease;
+}
+.trip-card.is-active {
+  border-left-color: var(--primary);
+  background: linear-gradient(135deg, rgba(30, 77, 59, 0.05), var(--surface) 45%);
+}
+[data-theme="dark"] .trip-card.is-active {
+  background: linear-gradient(135deg, rgba(74, 222, 128, 0.09), var(--surface) 50%);
+}
+.trip-quick-active-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(30, 77, 59, 0.08);
+  border: 1.5px solid var(--primary);
+}
+[data-theme="dark"] .trip-quick-active-box {
+  background: rgba(74, 222, 128, 0.11);
+}
+.trip-quick-list {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+.trip-quick-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+}
+.trip-quick-row label {
+  margin-bottom: 0;
+}
+.trip-quick-row.is-in {
+  border-color: var(--primary);
+  background: rgba(30, 77, 59, 0.06);
+}
+.trip-plant-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border: 1px solid var(--border);
+}
+.trip-plant-row.is-editing {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+.trip-import-preview {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-alt);
+  border: 1px solid var(--primary);
+}
+.badge-trip {
+  background: rgba(180, 83, 9, 0.12);
+  color: #9A3412;
+  border: 1px solid rgba(180, 83, 9, 0.28);
+  text-decoration: none;
+}
+[data-theme="dark"] .badge-trip {
+  background: rgba(251, 146, 60, 0.16);
+  color: #FDBA74;
+  border-color: rgba(251, 146, 60, 0.34);
 }
 [data-theme="dark"] .insect-reverse-chip:hover {
   background: rgba(217, 119, 6, 0.2);

@@ -5,6 +5,24 @@
 
 ---
 
+## v3.22.0 (2026-12-30) — Phase 26：野外植物行程記錄系統（詳細頁一鍵加入行程 × 多檔無損匯入整合 × 多格式導出）
+### 新增與優化
+1. **IndexedDB v3 野外行程資料層、多格式導出與多隊友無損合併引擎**（`app/js/store.js`）：
+   - 升級瀏覽器本地離線資料庫至 **IndexedDB v3**（新增 `trips` object store，並備妥 `localStorage` 後備與自動併入系統全量備份 `exportUserBackup()`／`importUserBackup()`）。
+   - 每次行程完整支援**日期、行程名稱／山徑路線、地點、同行隊友、天氣／生境、總結備註**及 **`⭐ 當前進行中行程`** 置頂標記；行程內每種植物記錄支援連結 App 物種 ID（或自訂名稱）、**6 種野外物候狀態**（`🌸 開花`、`🍒 結果`、`🌿 孢子囊`、`🌱 幼苗`、`🍂 落葉／換葉`、`🪵 樹皮觀察`）、單株觀察備註、記錄人及同日定位相片筆記一鍵同步（`syncSameDaySightingsToTrip`）。
+   - **三格式導出**：便攜 **JSON（`hk-field-flora-trips` v1）**（支援單次或全部行程，供自己換機或隊友合併）、**Markdown 報告（`.md`，按親緣科序分組）** 及 **UTF-8 BOM CSV／Excel（`.csv`）**。
+   - **多檔智能無損匯入整合**：支援一次過揀選多個隊友／裝置導出嘅行程 JSON 檔（亦相容整機備份檔），預覽合併摘要後提供**「智能無損整合」**（預設：同 ID 或同日期＋同路線名自動合併，同種植物去重並聯集物候、合併同行名單、以 `[記錄人]` 保留各方備註絕不覆蓋）或**「全部作為新行程匯入」**。
+2. **任何植物詳細頁「🥾 加入行程」快速打卡按鈕與彈窗**（`app/js/views/detailView.js`、`app/js/tripModal.js`、`app/index.html`、`app/css/styles.css`）：
+   - 每一個植物種詳細頁操作列新增 **`🥾 加入行程`**（已收錄於 N 個行程時即時亮起顯示 **`🥾 行程 (N)`**），並於物種標籤列渲染可點擊嘅 **`🥾 <日期> <行程名>`** 徽章，一點直達該行程清單頁。
+   - 專屬快速彈窗（`#trip-quick-dialog`）頂部提供 **`⚡ 一鍵加入此行程`**（直對當前進行中／最近行程）、物候快選標籤、備註／記錄人輸入、預設勾選但可隨時取消嘅 **`✓ 自動同步標記本種為「已見過」`**、多行程勾選清單，以及即場 **`＋ 即場開新野外行程並加入本種`** 內聯表單。
+3. **「野外紀錄」分頁新增專屬 `🥾 野外行程` 行程列表與清單管理介面**（`app/js/views/notebookView.js`、`app/css/styles.css`）：
+   - 頁首新增 **`🥾 ＋ 新增野外行程`** 快捷按鈕及 **`🥾 野外行程`** 分頁（支援 `#/notebook?tab=trips` 與 `?trip=<id>` 深層連結及全域搜尋匹配行程名、地點、隊友與植物名）。
+   - **行程詳情頁**支援內聯自動補全搜尋加入植物、同日定位相片筆記一鍵同步、**`🕒 加入先後`**／**`🌿 按親緣科序分組（GBIF × APG IV）`** 排序切換、單筆物候／備註即時編輯及三格式導出。
+4. **快取與全套驗證**（`app/sw.js`、`app/data/meta.json`、`app/js/app.js`、`scripts/build_data.py`）：
+   - Service Worker 升版至 **`hk-flora-v32`**（將 `./js/tripModal.js` 納入 `APP_SHELL` 共 54 項離線資源）；通過 `verify_data.py`（19 個加密金庫無損＋公開版 0 洩漏）、`verify_app.py`（23 個 JS ES 模組＋65 端點 HTTP 200）及 Headless Edge CDP 4/4 端到端測試與 4 張截圖目視檢核（0 console errors）。
+
+---
+
 ## v3.21.0 (2026-12-29) — Phase 25：完整整合《Floral Diagrams (2022)》全書與科屬種花圖式專卡 × 分類頁 GBIF／APG IV 親緣關係排序
 ### 新增與優化
 1. **整合《*Floral Diagrams: An Aid to Understanding Flower Morphology and Evolution*》（Louis P. Ronse De Craene, Cambridge Univ. Press, 2022 第 2 版）全書至植物課堂（第 7 本教材）與英文詞典**（`scripts/floral_diagrams_parser.py`、`scripts/build_data.py` → `vault_botany.enc`、`vault_floral_diagrams.enc` 101 KB、`vault_floral_imgs.enc` 4.29 MB、`vault_en_dict.enc`）：

@@ -45,6 +45,7 @@ import {
   getTaxonNote,
   getTaxonTags,
   getTreeWalkPanelsForSpecies,
+  getTripsForSpecies,
   getTwFernDrawing,
   getTwFernInfo,
   isBookmarked,
@@ -79,6 +80,7 @@ import { getBackTarget, goBack, navigate, taxonUrl } from '../router.js';
 import { QUICK_ID_SCHEMA } from '../compareModal.js';
 import { openLightbox, openSightingModal } from './notebookView.js';
 import { openTagModal } from '../tagModal.js';
+import { openQuickAddToTripModal } from '../tripModal.js';
 import { LATIN_SOURCE_META, openDictModal, renderBiblePlantCard } from '../dictModal.js';
 import { HKNAT_TOPIC_META } from './botanyView.js';
 import { querySpeciesInHkTreeApis } from '../hkTreeApi.js';
@@ -151,6 +153,7 @@ export async function renderDetailView(root, rank, id, params) {
   const sightings = getSightingsForTaxon(id);
   const savedNote = getTaxonNote(rank, id);
   const taxonTags = getTaxonTags(rank, id);
+  const speciesTrips = rank === 'species' ? getTripsForSpecies(id) : [];
   const photoRec = getEffectivePhotoRecord(rank, id);
 
   const prefs = state.prefs;
@@ -331,6 +334,7 @@ export async function renderDetailView(root, rank, id, params) {
           <button type="button" id="btn-tags" class="btn ${taxonTags.length ? 'btn-soft' : ''}">🏷️ 標籤${taxonTags.length ? ` (${taxonTags.length})` : ''}</button>
           ${rank === 'species' ? `<button type="button" id="btn-seen" class="btn ${seen ? 'btn-primary' : ''}">${seen ? '✓ 已見過' : '○ 見過'}</button>` : ''}
           ${rank === 'species' ? `<button type="button" id="btn-known" class="btn ${known ? 'btn-known' : ''}">${known ? '🎓 已認得' : '○ 認得'}</button>` : ''}
+          ${rank === 'species' ? `<button type="button" id="btn-trip-add" class="btn ${speciesTrips.length ? 'btn-primary' : 'btn-soft'}" title="快速將本種加入野外行程清單（支援一鍵加入進行中行程或開新行程）">${speciesTrips.length ? `🥾 行程 (${speciesTrips.length})` : '🥾 加入行程'}</button>` : ''}
           ${rank === 'species' ? `<button type="button" id="btn-cmp" class="btn ${inCmp ? 'btn-ochre' : 'btn-soft'}">${inCmp ? '✓ 已在對比' : '⚖️ 加入對比'}</button>` : ''}
           ${(rank === 'family' || rank === 'genus') && !isCnOnly ? `<a href="#/keys?level=${rank}&id=${encodeURIComponent(id)}" class="btn btn-soft">🔑 開啟檢索表</a>` : ''}
           <button type="button" id="btn-add-sighting" class="btn btn-soft">📍 位置與相片 (${sightings.length})</button>
@@ -365,6 +369,7 @@ export async function renderDetailView(root, rank, id, params) {
         ${detail.frText ? `<span class="badge badge-sz">🍒 果期：${esc(detail.frText)}</span>` : ''}
         ${photoRec.hasAny ? `<span class="badge badge-native">📷 已影 ${photoRec.shots.length}/${PHOTO_SHOTS.length} 部位</span>` : ''}
         ${taxonTags.map((t) => `<a href="#/browse?tag=${encodeURIComponent(t)}" class="user-tag-chip" title="按此查看全部具 #${esc(t)} 標籤的植物">#${esc(t)}</a>`).join('')}
+        ${speciesTrips.map((tr) => `<a href="#/notebook?tab=trips&trip=${encodeURIComponent(tr.id)}" class="badge badge-trip" title="按此跳轉查看此野外行程清單">🥾 ${esc(tr.date)} ${esc(tr.title)}</a>`).join('')}
         ${indTraits.map((t) => `<a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=indumentum" class="badge badge-direct">毛被：${esc(t.zh)}</a>`).join('')}
         ${fernTraits.slice(0, 8).map((t) => `<a href="#/traits?sel=${encodeURIComponent(t.id)}&organ=fern" class="badge badge-fern" title="按此篩選其他具備「${esc(t.zh)}」的香港蕨類">🌿 ${esc(t.zh)}</a>`).join('')}
       </div>
@@ -497,6 +502,9 @@ export async function renderDetailView(root, rank, id, params) {
   root.querySelector('#btn-known')?.addEventListener('click', () => {
     toggleKnown(id);
     renderDetailView(root, rank, id, params);
+  });
+  root.querySelector('#btn-trip-add')?.addEventListener('click', () => {
+    openQuickAddToTripModal(detail, () => renderDetailView(root, rank, id, params));
   });
   root.querySelector('#btn-cmp')?.addEventListener('click', () => {
     toggleCompare(id);

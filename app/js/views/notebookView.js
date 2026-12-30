@@ -4,11 +4,16 @@
  * User Progress Dashboard & Persistent Offline Manager (v3.1.0)
  */
 import {
+  addSpeciesToTrip,
   checkForAppUpdate,
   deleteFieldNote,
   deleteSighting,
   deleteTagEverywhere,
+  deleteTrip,
   esc,
+  exportTripMarkdown,
+  exportTripsCsv,
+  exportTripsJson,
   exportUserBackup,
   FIELD_NOTE_CATEGORIES,
   findNearestOutdoorLandmark,
@@ -17,20 +22,27 @@ import {
   getEffectivePhotoRecord,
   getHkOutdoor,
   getTaxonTags,
+  getTripItemKey,
+  getTripsForSpecies,
   importUserBackup,
   isVaultUnlocked,
   loadAndApplyKfbgVault,
   performSafeAppUpdate,
   PHOTO_SHOTS,
+  removeSpeciesFromTrip,
   renameTag,
   saveFieldNote,
   saveLocal,
   saveSighting,
+  setActiveTrip,
   showToast,
   state,
+  syncSameDaySightingsToTrip,
   taxonDisplayZh,
   togglePhotoShot,
   togglePinFieldNote,
+  TRIP_PHENOLOGY,
+  updateTripItem,
 } from '../store.js';
 import { normalizeSearch } from '../s2t.js';
 import { compressImageFile, extractPhotoExif } from '../exif.js';
@@ -38,11 +50,15 @@ import { HKMapWidget } from '../mapWidget.js';
 import { taxonUrl } from '../router.js';
 import { renderMarkdown } from '../markdown.js';
 import { tryUnlockWithNoteText } from '../vault.js';
+import { openTripEditorModal, openTripImportModal } from '../tripModal.js';
 
 const ui = {
-  tab: 'map',             // 'map' | 'photos' | 'sightings' | 'notes' | 'progress' | 'saved' | 'offline'
+  tab: 'map',             // 'map' | 'trips' | 'photos' | 'sightings' | 'notes' | 'progress' | 'saved' | 'offline'
   searchQuery: '',        // Unified global Notebook keyword filter across all tabs
   focusSightingId: '',
+  activeTripId: '',       // Selected trip ID inside 'trips' tab ('' = list view)
+  tripSort: 'recent',     // 'recent' | 'phylo'
+  editingTripItemKey: '', // Inline note/phenology editor inside a trip
   // Generic Field Notes filter
   noteCategory: 'all',    // 'all' | 'pinned' | <category>
   // Photo Log filters
@@ -753,9 +769,26 @@ function matchesTaxonItem(item, extraText, terms) {
   return terms.every((t) => hay.includes(t));
 }
 
+function matchesTrip(t, terms) {
+  if (!terms.length) return true;
+  const plantText = (t.items || [])
+    .map((it) => `${it.zh || ''} ${it.sci || ''} ${it.note || ''} ${it.observer || ''}`)
+    .join(' ');
+  const hay = normalizeSearch(
+    `${t.date || ''} ${t.title || ''} ${t.location || ''} ${t.companions || ''} ${t.weather || ''} ${t.notes || ''} ${plantText}`
+  );
+  return terms.every((tok) => hay.includes(tok));
+}
+
 // ---------------- Main Notebook View ----------------
 export function renderNotebookView(root, params) {
   if (params?.get('tab')) ui.tab = params.get('tab');
+  if (params?.get('trip')) {
+    ui.tab = 'trips';
+    ui.activeTripId = params.get('trip');
+  } else if (params?.get('tab') === 'trips' && !params?.has('trip')) {
+    ui.activeTripId = '';
+  }
   if (params?.get('focus')) ui.focusSightingId = params.get('focus');
   if (activeMap) {
     activeMap.destroy();
@@ -764,6 +797,7 @@ export function renderNotebookView(root, params) {
 
   const terms = getSearchTerms();
   const mappedCount = state.sightings.filter((s) => s.lat != null && s.lng != null && matchesSighting(s, terms)).length;
+  const tripsCount = (state.trips || []).filter((t) => matchesTrip(t, terms)).length;
   const sightingsCount = state.sightings.filter((s) => matchesSighting(s, terms)).length;
   const fieldNotesCount = state.fieldNotes.filter((n) => matchesFieldNote(n, terms)).length;
   const photoEntries = getAllPhotographedTaxonKeys();
@@ -775,12 +809,13 @@ export function renderNotebookView(root, params) {
   root.innerHTML = `
     <div class="page-hero">
       <div>
-        <h1>我的野外紀錄、攝影日誌與學習筆記</h1>
-        <p>位置相片筆記、通用 Markdown 野外辨識筆記、個人自訂標籤管理與全港植物進度統計一站式整理！</p>
+        <h1>我的野外紀錄、行程清單與學習筆記</h1>
+        <p>每次出野外睇植物行程打卡與匯入整合、位置相片筆記、通用 Markdown 筆記、標籤管理與進度統計一站式整理！</p>
       </div>
       <div class="pill-bar" style="gap:8px;">
-        <button type="button" id="nb-add-fnote-btn" class="btn btn-soft">📝 ＋ 野外學習筆記</button>
-        <button type="button" id="nb-add-btn" class="btn btn-primary">＋ 記錄發現／上載相片</button>
+        <button type="button" id="nb-add-trip-btn" class="btn btn-primary">🥾 ＋ 新增野外行程</button>
+        <button type="button" id="nb-add-fnote-btn" class="btn btn-soft">📝 ＋ 學習筆記</button>
+        <button type="button" id="nb-add-btn" class="btn btn-soft">📍 ＋ 位置相片</button>
       </div>
     </div>
 
@@ -789,18 +824,19 @@ export function renderNotebookView(root, params) {
       <div class="search-box">
         <input id="nb-global-search" class="search-input" type="search" style="min-height:40px; padding:7px 38px 7px 14px; font-size:0.92rem;"
           value="${esc(ui.searchQuery)}"
-          placeholder="🔍 搜尋野外紀錄（植物名、科屬名、山徑地點、野外學習筆記、標籤、日期或已拍部位…）" />
+          placeholder="🔍 搜尋野外行程、植物名、科屬名、山徑地點、隊友、野外學習筆記、標籤或日期…" />
         ${ui.searchQuery ? `<button type="button" id="nb-search-clear" class="search-clear" title="清除搜尋">×</button>` : ''}
       </div>
       ${terms.length ? `
         <div style="font-size:0.8rem; color:var(--primary); margin-top:6px; font-weight:600;">
-          🔎 正在篩選關鍵字「${esc(ui.searchQuery)}」：地圖 ${mappedCount} 點 · 位置筆記 ${sightingsCount} 筆 · 野外學習筆記 ${fieldNotesCount} 篇
+          🔎 正在篩選關鍵字「${esc(ui.searchQuery)}」：野外行程 ${tripsCount} 次 · 地圖 ${mappedCount} 點 · 位置筆記 ${sightingsCount} 筆 · 學習筆記 ${fieldNotesCount} 篇
         </div>` : ''}
     </div>
 
     <div class="organ-tabs" id="nb-tabs">
+      <button type="button" class="organ-tab special ${ui.tab === 'trips' ? 'active' : ''}" data-nbtab="trips">🥾 野外行程 (${tripsCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'map' ? 'active' : ''}" data-nbtab="map">🗺️ 香港植物地圖 (${mappedCount})</button>
-      <button type="button" class="organ-tab special ${ui.tab === 'photos' ? 'active' : ''}" data-nbtab="photos">📷 攝影紀錄 (${photoEntries.length})</button>
+      <button type="button" class="organ-tab ${ui.tab === 'photos' ? 'active' : ''}" data-nbtab="photos">📷 攝影紀錄 (${photoEntries.length})</button>
       <button type="button" class="organ-tab ${ui.tab === 'sightings' ? 'active' : ''}" data-nbtab="sightings">📍 位置相片筆記 (${sightingsCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'notes' ? 'active' : ''}" data-nbtab="notes">📝 野外學習筆記 (${fieldNotesCount})</button>
       <button type="button" class="organ-tab ${ui.tab === 'progress' ? 'active' : ''}" data-nbtab="progress">📊 進度統計</button>
@@ -811,6 +847,13 @@ export function renderNotebookView(root, params) {
     <div id="nb-body"></div>
   `;
 
+  root.querySelector('#nb-add-trip-btn')?.addEventListener('click', () => {
+    openTripEditorModal({}, (saved) => {
+      ui.tab = 'trips';
+      if (saved?.id) ui.activeTripId = saved.id;
+      renderNotebookView(root);
+    });
+  });
   root.querySelector('#nb-add-btn').addEventListener('click', () => {
     openSightingModal({}, () => renderNotebookView(root));
   });
@@ -848,17 +891,510 @@ export function renderNotebookView(root, params) {
     if (!b) return;
     ui.tab = b.dataset.nbtab;
     ui.focusSightingId = '';
+    if (ui.tab !== 'trips') ui.activeTripId = '';
     renderNotebookView(root);
   });
 
   const body = root.querySelector('#nb-body');
-  if (ui.tab === 'map') renderMapTab(body, root);
+  if (ui.tab === 'trips') renderTripsTab(body, root);
+  else if (ui.tab === 'map') renderMapTab(body, root);
   else if (ui.tab === 'photos') renderPhotoLogTab(body, root);
   else if (ui.tab === 'sightings') renderSightingsTab(body, root);
   else if (ui.tab === 'notes') renderFieldNotesTab(body, root);
   else if (ui.tab === 'progress') renderProgressTab(body, root);
   else if (ui.tab === 'saved') renderSavedTab(body, root);
   else renderOfflineBackupTab(body, root);
+}
+
+function downloadBlobFile(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------------- v3.22.0: 🥾 Field Botany Trips Tab (List + Detail Checklist + Multi-Format Export & Merge) ----------------
+function renderTripsTab(body, root) {
+  const allTrips = state.trips || [];
+  const activeTrip = ui.activeTripId ? allTrips.find((t) => t.id === ui.activeTripId) : null;
+  if (activeTrip) {
+    renderTripDetailView(body, root, activeTrip);
+    return;
+  }
+  ui.activeTripId = '';
+  const terms = getSearchTerms();
+  const filtered = allTrips.filter((t) => matchesTrip(t, terms));
+  const totalObs = allTrips.reduce((acc, t) => acc + (t.items?.length || 0), 0);
+  const uniqSp = new Set();
+  for (const t of allTrips) {
+    for (const it of t.items || []) uniqSp.add(getTripItemKey(it));
+  }
+
+  body.innerHTML = `
+    <div class="card" style="margin-bottom:14px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+        <div>
+          <h3 style="margin:0; color:var(--primary); font-size:1.05rem;">🥾 野外睇植物行程記錄（共 ${allTrips.length} 次行程 · ${totalObs} 筆觀察 · ${uniqSp.size} 種不同植物）</h3>
+          <p style="margin:4px 0 0; font-size:0.81rem; color:var(--ink-3);">
+            每次出野外建一個行程，隨時喺任何植物種詳情頁按「🥾 加入行程」快速打卡；亦支援導出 JSON／Markdown／CSV，或一次匯入多份隊友行程 JSON 無損整合！
+          </p>
+        </div>
+        <div class="pill-bar" style="gap:6px;">
+          <button type="button" id="trp-btn-new" class="btn btn-primary btn-sm">＋ 新增行程</button>
+          <button type="button" id="trp-btn-import" class="btn btn-soft btn-sm">📥 匯入整合 (JSON)</button>
+          ${allTrips.length ? `<button type="button" id="trp-btn-exp-all-json" class="btn btn-sm">📤 導出全部 JSON</button>` : ''}
+          ${allTrips.length ? `<button type="button" id="trp-btn-exp-all-csv" class="btn btn-sm">📊 導出全部 CSV</button>` : ''}
+        </div>
+      </div>
+    </div>
+
+    ${!allTrips.length ? `
+      <div class="empty-state">
+        尚未建立任何野外行程記錄。<br/>
+        按上方「<strong>＋ 新增行程</strong>」（或於任何植物種詳情頁按「<strong>🥾 加入行程</strong>」即場開新行程），行山離線都可以逐種標記睇過嘅植物與花果物候！<br/><br/>
+        <button type="button" id="trp-empty-import" class="btn btn-soft btn-sm">📥 或直接匯入隊友／舊裝置行程 JSON</button>
+      </div>
+    ` : !filtered.length ? `
+      <div class="empty-state">目前搜尋關鍵字暫無符合嘅野外行程。</div>
+    ` : `
+      <div style="display:grid; gap:12px;">
+        ${filtered.map((t) => {
+          const items = t.items || [];
+          const famSet = new Set();
+          for (const it of items) {
+            const sp = it.spId ? state.spById.get(it.spId) : null;
+            if (sp?.apg || sp?.fid) famSet.add(sp.apg || sp.fid);
+          }
+          const previewPlants = items.slice(0, 6).map((it) => it.zh || it.sci).filter(Boolean);
+          return `
+            <article class="card trip-card ${t.isActive ? 'is-active' : ''}">
+              <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
+                <div style="flex:1; min-width:220px; cursor:pointer;" data-open-trip="${esc(t.id)}">
+                  <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
+                    ${t.isActive ? `<span class="badge badge-native">⭐ 進行中行程</span>` : ''}
+                    <span class="badge badge-hk">📅 ${esc(t.date)}</span>
+                    <strong style="font-size:1.05rem; color:var(--primary);">${esc(t.title)}</strong>
+                  </div>
+                  <div style="font-size:0.81rem; color:var(--ink-2); margin-top:5px; display:flex; flex-wrap:wrap; gap:6px 12px;">
+                    ${t.location ? `<span>📍 ${esc(t.location)}</span>` : ''}
+                    ${t.companions ? `<span>👥 ${esc(t.companions)}</span>` : ''}
+                    ${t.weather ? `<span>🌤️ ${esc(t.weather)}</span>` : ''}
+                  </div>
+                  ${t.notes ? `<div style="font-size:0.8rem; color:var(--ink-3); margin-top:5px; line-height:1.45;">${esc(t.notes.length > 140 ? t.notes.slice(0, 140) + '…' : t.notes)}</div>` : ''}
+                  <div class="pill-bar" style="gap:5px; margin-top:8px;">
+                    <span class="badge badge-both">🌿 ${items.length} 種植物</span>
+                    ${famSet.size ? `<span class="badge badge-sz">📚 ${famSet.size} 科</span>` : ''}
+                    ${previewPlants.map((nm) => `<span class="badge badge-phylo" style="font-size:0.72rem;">${esc(nm)}</span>`).join('')}
+                    ${items.length > previewPlants.length ? `<span style="font-size:0.74rem; color:var(--ink-3);">…等 ${items.length} 種</span>` : ''}
+                  </div>
+                </div>
+                <div class="pill-bar" style="gap:5px; flex-shrink:0;">
+                  <button type="button" class="btn btn-primary btn-sm" data-open-trip="${esc(t.id)}">進入植物清單 →</button>
+                  <button type="button" class="btn btn-sm ${t.isActive ? 'btn-soft' : ''}" data-pin-trip="${esc(t.id)}" title="設為當前進行中行程，喺物種詳情頁一鍵加入">${t.isActive ? '⭐ 進行中' : '☆ 設為進行中'}</button>
+                  <button type="button" class="btn btn-sm" data-exp-trip-json="${esc(t.id)}" title="導出此行程 JSON 俾隊友整合">📤 JSON</button>
+                  <button type="button" class="btn btn-sm" data-exp-trip-md="${esc(t.id)}" title="導出 Markdown 行程報告">📄 MD</button>
+                  <button type="button" class="btn btn-sm" data-exp-trip-csv="${esc(t.id)}" title="導出 Excel/CSV 清單">📊 CSV</button>
+                  <button type="button" class="btn btn-sm" data-edit-trip="${esc(t.id)}">✏️</button>
+                </div>
+              </div>
+            </article>`;
+        }).join('')}
+      </div>
+    `}
+  `;
+
+  body.querySelector('#trp-btn-new')?.addEventListener('click', () => {
+    openTripEditorModal({}, (saved) => {
+      if (saved?.id) ui.activeTripId = saved.id;
+      renderNotebookView(root);
+    });
+  });
+  const doImport = () => openTripImportModal(() => renderNotebookView(root));
+  body.querySelector('#trp-btn-import')?.addEventListener('click', doImport);
+  body.querySelector('#trp-empty-import')?.addEventListener('click', doImport);
+
+  body.querySelector('#trp-btn-exp-all-json')?.addEventListener('click', () => {
+    const d = new Date().toISOString().slice(0, 10);
+    downloadBlobFile(exportTripsJson(), `hk-flora-trips-all-${d}.json`, 'application/json');
+    showToast(`📤 已導出全部 ${allTrips.length} 次行程 JSON！`);
+  });
+  body.querySelector('#trp-btn-exp-all-csv')?.addEventListener('click', () => {
+    const d = new Date().toISOString().slice(0, 10);
+    downloadBlobFile(exportTripsCsv(allTrips), `hk-flora-trips-all-${d}.csv`, 'text/csv;charset=utf-8');
+    showToast(`📊 已導出全部行程 Excel/CSV 清單！`);
+  });
+
+  body.querySelectorAll('[data-open-trip]').forEach((el) => {
+    el.addEventListener('click', () => {
+      ui.activeTripId = el.dataset.openTrip;
+      ui.editingTripItemKey = '';
+      renderNotebookView(root);
+    });
+  });
+  body.querySelectorAll('[data-pin-trip]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const saved = await setActiveTrip(btn.dataset.pinTrip);
+      showToast(saved?.isActive ? `⭐ 已設「${saved.title}」為當前進行中行程` : '已取消進行中行程標記', 1800);
+      renderNotebookView(root);
+    });
+  });
+  body.querySelectorAll('[data-edit-trip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = allTrips.find((x) => x.id === btn.dataset.editTrip);
+      if (t) openTripEditorModal(t, () => renderNotebookView(root));
+    });
+  });
+  body.querySelectorAll('[data-exp-trip-json]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = allTrips.find((x) => x.id === btn.dataset.expTripJson);
+      if (!t) return;
+      const safe = (t.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+      downloadBlobFile(exportTripsJson([t.id]), `hk-flora-trip-${t.date}-${safe}.json`, 'application/json');
+      showToast(`📤 已導出「${t.title}」JSON（可發俾隊友匯入整合）`);
+    });
+  });
+  body.querySelectorAll('[data-exp-trip-md]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = allTrips.find((x) => x.id === btn.dataset.expTripMd);
+      if (!t) return;
+      const safe = (t.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+      downloadBlobFile(exportTripMarkdown(t), `hk-flora-trip-${t.date}-${safe}.md`, 'text/markdown;charset=utf-8');
+      showToast(`📄 已導出「${t.title}」Markdown 行程報告！`);
+    });
+  });
+  body.querySelectorAll('[data-exp-trip-csv]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const t = allTrips.find((x) => x.id === btn.dataset.expTripCsv);
+      if (!t) return;
+      const safe = (t.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+      downloadBlobFile(exportTripsCsv(t), `hk-flora-trip-${t.date}-${safe}.csv`, 'text/csv;charset=utf-8');
+      showToast(`📊 已導出「${t.title}」Excel/CSV 植物清單！`);
+    });
+  });
+}
+
+function renderTripDetailView(body, root, trip) {
+  const items = trip.items || [];
+  const sameDaySightings = (state.sightings || []).filter((sg) => sg.date === trip.date);
+  const terms = getSearchTerms();
+  const filteredItems = items.filter((it) => {
+    if (!terms.length) return true;
+    const sp = it.spId ? state.spById.get(it.spId) : null;
+    const fam = sp?.fid ? state.famById.get(sp.fid) : null;
+    const hay = normalizeSearch(`${it.zh || ''} ${it.sci || ''} ${it.note || ''} ${it.observer || ''} ${sp?.apg || ''} ${sp?.apgZh || ''} ${fam ? `${taxonDisplayZh(fam)} ${fam.sci}` : ''}`);
+    return terms.every((tok) => hay.includes(tok));
+  });
+
+  // Sort items either by added order (recent) or phylogenetic Family order (GBIF x APG IV / PPG I)
+  const enriched = filteredItems.map((it) => {
+    const sp = it.spId ? state.spById.get(it.spId) : null;
+    const fam = sp?.fid ? state.famById.get(sp.fid) : null;
+    return {
+      it,
+      key: getTripItemKey(it),
+      sp,
+      fam,
+      p: typeof sp?.p === 'number' ? sp.p : 89000,
+      ordZh: sp?.ordZh || '',
+      famZh: sp?.apgZh || (fam ? taxonDisplayZh(fam) : '') || '其他／自訂',
+      famSci: sp?.apg || fam?.sci || '',
+    };
+  });
+  if (ui.tripSort === 'phylo') {
+    enriched.sort((a, b) => (a.p - b.p) || a.famSci.localeCompare(b.famSci, 'en') || (a.it.sci || '').localeCompare(b.it.sci || '', 'en'));
+  } else {
+    enriched.sort((a, b) => (b.it.addedAt || 0) - (a.it.addedAt || 0));
+  }
+
+  let draftPheno = [];
+  let selectedSp = null;
+
+  const renderPlantRow = (row) => {
+    const { it, key, sp, fam } = row;
+    const isEditing = ui.editingTripItemKey === key;
+    const phenoBadges = (it.phenology || []).map((pk) => {
+      const po = TRIP_PHENOLOGY.find((x) => x.key === pk);
+      return po ? `<span class="badge badge-both">${po.icon} ${esc(po.zh)}</span>` : '';
+    }).join('');
+
+    if (isEditing) {
+      const pSet = new Set(it.phenology || []);
+      return `
+        <div class="trip-plant-row is-editing" data-edit-row="${esc(key)}">
+          <div style="flex:1; display:grid; gap:7px;">
+            <div style="font-weight:800; color:var(--primary);">${esc(it.zh || it.sci)} <span class="sci-name" style="font-weight:500;">${esc(it.sci)}</span></div>
+            <div class="pill-bar" style="gap:5px;">
+              ${TRIP_PHENOLOGY.map((p) => `
+                <button type="button" class="pill trip-pheno-pill ${pSet.has(p.key) ? 'active' : ''}" data-er-pheno="${p.key}">${p.icon} ${esc(p.zh)}</button>`).join('')}
+            </div>
+            <div style="display:grid; grid-template-columns:1fr 140px; gap:7px;">
+              <input type="text" class="er-note" value="${esc(it.note || '')}" placeholder="觀察備註…" />
+              <input type="text" class="er-obs" value="${esc(it.observer || '')}" placeholder="記錄人…" />
+            </div>
+            <div style="display:flex; gap:6px; justify-content:flex-end;">
+              <button type="button" class="btn btn-sm" data-er-cancel>取消</button>
+              <button type="button" class="btn btn-primary btn-sm" data-er-save="${esc(key)}">💾 儲存修改</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    return `
+      <div class="trip-plant-row">
+        <div style="flex:1; min-width:200px;">
+          <div style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
+            ${sp
+              ? `<a href="${taxonUrl('species', sp.id)}" style="font-weight:800; font-size:0.94rem; color:var(--primary);">${esc(it.zh || taxonDisplayZh(sp) || it.sci)}</a>`
+              : `<strong style="font-size:0.94rem; color:var(--ink);">${esc(it.zh || it.sci)}</strong>`}
+            ${it.sci ? `<span class="sci-name" style="font-size:0.82rem; color:var(--ink-2);">${esc(it.sci)}</span>` : ''}
+            ${fam ? `<span class="badge badge-sz" style="font-size:0.71rem;">${esc(taxonDisplayZh(fam) || fam.sci)}</span>` : ''}
+            ${phenoBadges}
+            ${it.observer ? `<span class="badge badge-phylo" style="font-size:0.7rem;">👤 ${esc(it.observer)}</span>` : ''}
+          </div>
+          ${it.note ? `<div style="font-size:0.8rem; color:var(--ink-2); margin-top:3px; line-height:1.45;">📝 ${esc(it.note)}</div>` : ''}
+        </div>
+        <div style="display:inline-flex; gap:5px; flex-shrink:0;">
+          <button type="button" class="btn btn-sm" data-edit-item="${esc(key)}" title="編輯物候與備註" style="min-height:26px; padding:2px 7px; font-size:0.74rem;">✏️</button>
+          <button type="button" class="btn btn-sm" data-rm-item="${esc(key)}" title="從行程移除" style="min-height:26px; padding:2px 7px; font-size:0.74rem; color:var(--danger);">×</button>
+        </div>
+      </div>`;
+  };
+
+  let listHtml = '';
+  if (!enriched.length) {
+    listHtml = `<div class="empty-state" style="padding:20px;">此行程尚未標記任何植物；用上方搜尋欄即時加入，或喺任何植物詳情頁按「🥾 加入行程」！</div>`;
+  } else if (ui.tripSort === 'phylo') {
+    let lastFam = '';
+    const chunks = [];
+    for (const row of enriched) {
+      const fh = row.famSci ? `${row.ordZh ? `${row.ordZh} · ` : ''}${row.famZh} (${row.famSci})` : row.famZh;
+      if (fh !== lastFam) {
+        lastFam = fh;
+        chunks.push(`<div class="phylo-group-head" style="margin-top:8px;"><span class="phylo-group-title">🌿 ${esc(fh)}</span></div>`);
+      }
+      chunks.push(renderPlantRow(row));
+    }
+    listHtml = chunks.join('');
+  } else {
+    listHtml = enriched.map(renderPlantRow).join('');
+  }
+
+  body.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <button type="button" id="trp-back-list" class="btn btn-sm btn-soft">← 返回全部野外行程 (${state.trips.length})</button>
+      <div class="pill-bar" style="gap:6px;">
+        <button type="button" id="trp-det-pin" class="btn btn-sm ${trip.isActive ? 'btn-primary' : 'btn-soft'}">${trip.isActive ? '⭐ 當前進行中行程' : '☆ 設為進行中行程'}</button>
+        <button type="button" id="trp-det-edit" class="btn btn-sm">✏️ 編輯行程</button>
+        <button type="button" id="trp-det-exp-json" class="btn btn-sm">📤 導出 JSON</button>
+        <button type="button" id="trp-det-exp-md" class="btn btn-sm">📄 Markdown</button>
+        <button type="button" id="trp-det-exp-csv" class="btn btn-sm">📊 CSV</button>
+      </div>
+    </div>
+
+    <section class="card trip-card ${trip.isActive ? 'is-active' : ''}" style="margin-bottom:12px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="badge badge-hk">📅 ${esc(trip.date)}</span>
+        <h2 style="margin:0; font-size:1.18rem; color:var(--primary);">${esc(trip.title)}</h2>
+        <span class="badge badge-both">🌿 共 ${items.length} 種植物</span>
+      </div>
+      <div style="font-size:0.84rem; color:var(--ink-2); margin-top:6px; display:flex; flex-wrap:wrap; gap:6px 14px;">
+        ${trip.location ? `<span>📍 ${esc(trip.location)}</span>` : ''}
+        ${trip.companions ? `<span>👥 同行：${esc(trip.companions)}</span>` : ''}
+        ${trip.weather ? `<span>🌤️ ${esc(trip.weather)}</span>` : ''}
+      </div>
+      ${trip.notes ? `<p style="margin:8px 0 0; font-size:0.85rem; color:var(--ink-2); line-height:1.55; padding:8px 10px; background:var(--bg-alt); border-radius:var(--radius-sm);">${esc(trip.notes).replace(/\n/g, '<br/>')}</p>` : ''}
+      ${sameDaySightings.length ? `
+        <div style="margin-top:9px;">
+          <button type="button" id="trp-sync-sightings" class="btn btn-sm btn-soft">
+            📍 一鍵同步同日（${esc(trip.date)}）位置相片筆記（${sameDaySightings.length} 筆）
+          </button>
+        </div>` : ''}
+    </section>
+
+    <!-- Fast Inline Species Adder inside Trip -->
+    <section class="card" style="margin-bottom:12px; padding:12px 14px;">
+      <div style="font-weight:800; font-size:0.9rem; color:var(--primary); margin-bottom:7px;">➕ 快速搜尋並標記今次看到的植物</div>
+      <div style="display:grid; gap:8px;">
+        <div style="position:relative;">
+          <input id="trp-add-search" class="search-input" type="search" style="min-height:38px; padding:6px 12px; font-size:0.9rem;"
+            placeholder="輸入中文名或學名搜尋（如：榕樹、Ficus、桃金娘、桫欏）或直接輸入自訂名稱…" autocomplete="off" />
+          <div id="trp-add-suggest" class="pill-bar" style="gap:5px; margin-top:6px;"></div>
+        </div>
+        <div class="pill-bar" id="trp-add-pheno-bar" style="gap:5px;">
+          ${TRIP_PHENOLOGY.map((p) => `<button type="button" class="pill trip-pheno-pill" data-add-pheno="${p.key}">${p.icon} ${esc(p.zh)}</button>`).join('')}
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 130px auto; gap:7px; align-items:center;">
+          <input id="trp-add-note" class="trip-inline-input" type="text" placeholder="單筆觀察備註（選填）" />
+          <input id="trp-add-obs" class="trip-inline-input" type="text" value="${esc(state.prefs.tripObserver || '')}" placeholder="記錄人（選填）" />
+          <button type="button" id="trp-add-submit" class="btn btn-primary btn-sm">＋ 加入清單</button>
+        </div>
+        <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.79rem; color:var(--ink-3); cursor:pointer;">
+          <input type="checkbox" id="trp-add-seen" checked />
+          <span>加入時自動同步標記為「✓ 已見過」</span>
+        </label>
+      </div>
+    </section>
+
+    <!-- Observed Plants Checklist -->
+    <section class="card" style="padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <strong style="color:var(--primary); font-size:0.95rem;">📋 本次行程植物清單（${filteredItems.length}${filteredItems.length !== items.length ? ` / ${items.length}` : ''} 種）</strong>
+        <div class="pill-bar" style="gap:5px;">
+          <button type="button" class="pill ${ui.tripSort === 'recent' ? 'active' : ''}" data-trpsort="recent">🕒 加入先後</button>
+          <button type="button" class="pill ${ui.tripSort === 'phylo' ? 'active' : ''}" data-trpsort="phylo">🌿 按親緣科序分組</button>
+        </div>
+      </div>
+      <div style="display:grid; gap:7px;">
+        ${listHtml}
+      </div>
+    </section>
+  `;
+
+  body.querySelector('#trp-back-list')?.addEventListener('click', () => {
+    ui.activeTripId = '';
+    ui.editingTripItemKey = '';
+    renderNotebookView(root);
+  });
+  body.querySelector('#trp-det-pin')?.addEventListener('click', async () => {
+    const saved = await setActiveTrip(trip.id);
+    showToast(saved?.isActive ? `⭐ 已設「${saved.title}」為當前進行中行程` : '已取消進行中標記', 1800);
+    renderNotebookView(root);
+  });
+  body.querySelector('#trp-det-edit')?.addEventListener('click', () => {
+    openTripEditorModal(trip, (saved) => {
+      if (!saved) ui.activeTripId = '';
+      renderNotebookView(root);
+    });
+  });
+  body.querySelector('#trp-det-exp-json')?.addEventListener('click', () => {
+    const safe = (trip.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+    downloadBlobFile(exportTripsJson([trip.id]), `hk-flora-trip-${trip.date}-${safe}.json`, 'application/json');
+    showToast(`📤 已導出「${trip.title}」JSON`);
+  });
+  body.querySelector('#trp-det-exp-md')?.addEventListener('click', () => {
+    const safe = (trip.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+    downloadBlobFile(exportTripMarkdown(trip), `hk-flora-trip-${trip.date}-${safe}.md`, 'text/markdown;charset=utf-8');
+    showToast(`📄 已導出「${trip.title}」Markdown 報告`);
+  });
+  body.querySelector('#trp-det-exp-csv')?.addEventListener('click', () => {
+    const safe = (trip.title || 'trip').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+    downloadBlobFile(exportTripsCsv(trip), `hk-flora-trip-${trip.date}-${safe}.csv`, 'text/csv;charset=utf-8');
+    showToast(`📊 已導出「${trip.title}」Excel/CSV 清單`);
+  });
+  body.querySelector('#trp-sync-sightings')?.addEventListener('click', async () => {
+    const res = await syncSameDaySightingsToTrip(trip.id);
+    showToast(res.added ? `✅ 已從同日位置筆記同步 +${res.added} 種植物！` : '同日位置筆記的植物已全部在此行程內', 2200);
+    renderNotebookView(root);
+  });
+
+  body.querySelectorAll('[data-trpsort]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.tripSort = b.dataset.trpsort;
+      renderNotebookView(root);
+    });
+  });
+
+  // Inline phenology selector for quick add
+  body.querySelector('#trp-add-pheno-bar')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-add-pheno]');
+    if (!b) return;
+    const k = b.dataset.addPheno;
+    if (draftPheno.includes(k)) draftPheno = draftPheno.filter((x) => x !== k);
+    else draftPheno = [...draftPheno, k];
+    b.classList.toggle('active', draftPheno.includes(k));
+  });
+
+  const searchInp = body.querySelector('#trp-add-search');
+  const sugBox = body.querySelector('#trp-add-suggest');
+  const doAddPlant = async (spObj = null) => {
+    const rawTxt = (searchInp?.value || '').trim();
+    const note = (body.querySelector('#trp-add-note')?.value || '').trim();
+    const obs = (body.querySelector('#trp-add-obs')?.value || '').trim();
+    const markSeen = !!body.querySelector('#trp-add-seen')?.checked;
+    if (obs !== (state.prefs.tripObserver || '')) {
+      state.prefs.tripObserver = obs;
+      saveLocal();
+    }
+    const targetSp = spObj || selectedSp;
+    if (!targetSp && !rawTxt) {
+      showToast('請先搜尋或輸入植物名稱');
+      return;
+    }
+    const entry = targetSp
+      ? { spId: targetSp.id, sci: targetSp.sShort || targetSp.sci, zh: taxonDisplayZh(targetSp), phenology: draftPheno, note, observer: obs }
+      : { spId: '', sci: /^[A-Za-z]/.test(rawTxt) ? rawTxt : '', zh: /^[A-Za-z]/.test(rawTxt) ? '' : rawTxt, phenology: draftPheno, note, observer: obs };
+    const res = await addSpeciesToTrip(trip.id, entry, { markSeen });
+    showToast(res?.added ? `🥾 已加入「${entry.zh || entry.sci}」` : `✓ 已更新「${entry.zh || entry.sci}」備註／物候`, 1800);
+    renderNotebookView(root);
+    setTimeout(() => root.querySelector('#trp-add-search')?.focus(), 40);
+  };
+
+  searchInp?.addEventListener('input', () => {
+    selectedSp = null;
+    const q = normalizeSearch(searchInp.value);
+    if (!q || q.length < 1) {
+      sugBox.innerHTML = '';
+      return;
+    }
+    const toks = q.split(/\s+/).filter(Boolean);
+    const hits = state.species.filter((s) => toks.every((tk) => s._q.includes(tk))).slice(0, 8);
+    sugBox.innerHTML = hits.map((s) => `
+      <button type="button" class="example-chip" data-pick-sp="${esc(s.id)}">
+        <strong>${esc(taxonDisplayZh(s) || s.sShort)}</strong> <span class="sci-name">${esc(s.sShort || s.sci)}</span>
+      </button>`).join('');
+    sugBox.querySelectorAll('[data-pick-sp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const sp = state.spById.get(b.dataset.pickSp);
+        if (sp) doAddPlant(sp);
+      });
+    });
+  });
+  searchInp?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const firstPick = sugBox.querySelector('[data-pick-sp]');
+      if (firstPick) firstPick.click();
+      else doAddPlant(null);
+    }
+  });
+  body.querySelector('#trp-add-submit')?.addEventListener('click', () => doAddPlant(null));
+
+  // Inline item edit / delete
+  body.querySelectorAll('[data-edit-item]').forEach((b) => {
+    b.addEventListener('click', () => {
+      ui.editingTripItemKey = b.dataset.editItem;
+      renderNotebookView(root);
+    });
+  });
+  body.querySelectorAll('[data-rm-item]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      await removeSpeciesFromTrip(trip.id, b.dataset.rmItem);
+      showToast('已從行程清單移除', 1500);
+      renderNotebookView(root);
+    });
+  });
+  body.querySelectorAll('[data-er-pheno]').forEach((b) => {
+    b.addEventListener('click', () => b.classList.toggle('active'));
+  });
+  body.querySelector('[data-er-cancel]')?.addEventListener('click', () => {
+    ui.editingTripItemKey = '';
+    renderNotebookView(root);
+  });
+  body.querySelector('[data-er-save]')?.addEventListener('click', async (e) => {
+    const key = e.currentTarget.dataset.erSave;
+    const rowEl = body.querySelector(`[data-edit-row="${CSS.escape(key)}"]`);
+    if (!rowEl) return;
+    const phenology = Array.from(rowEl.querySelectorAll('[data-er-pheno].active')).map((b) => b.dataset.erPheno);
+    const note = rowEl.querySelector('.er-note')?.value || '';
+    const observer = rowEl.querySelector('.er-obs')?.value || '';
+    await updateTripItem(trip.id, key, { phenology, note, observer });
+    ui.editingTripItemKey = '';
+    showToast('✅ 已更新植物觀察紀錄', 1500);
+    renderNotebookView(root);
+  });
 }
 
 // ---------------- v3.1.0: 📝 Generic Markdown Field Identification Notes Tab ----------------

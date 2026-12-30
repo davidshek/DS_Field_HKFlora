@@ -1,5 +1,5 @@
-/* Hong Kong Field Flora — Offline-First Service Worker (v3.21.0) */
-const CACHE_NAME = 'hk-flora-v31';
+/* Hong Kong Field Flora — Offline-First Service Worker (v3.22.0) */
+const CACHE_NAME = 'hk-flora-v32';
 const TILE_CACHE = 'hk-flora-tiles-v1';
 
 const APP_SHELL = [
@@ -19,6 +19,7 @@ const APP_SHELL = [
   './js/compareModal.js',
   './js/markdown.js',
   './js/tagModal.js',
+  './js/tripModal.js',
   './js/dictModal.js',
   './js/vault.js',
   './js/views/browseView.js',
