@@ -9,7 +9,9 @@ import {
   deleteTrip,
   esc,
   getActiveTrip,
+  getAllTripTagStats,
   importTripsJson,
+  normalizeTripTags,
   previewImportTripsJson,
   removeSpeciesFromTrip,
   saveLocal,
@@ -18,7 +20,47 @@ import {
   state,
   taxonDisplayZh,
   TRIP_PHENOLOGY,
+  TRIP_TAG_SUGGESTIONS,
 } from './store.js';
+
+function getTripTagSuggestions() {
+  const used = getAllTripTagStats().map((s) => s.tag);
+  const seen = new Set(used.map((x) => x.toLowerCase()));
+  const merged = [...used];
+  for (const s of TRIP_TAG_SUGGESTIONS) {
+    if (!seen.has(s.toLowerCase())) {
+      seen.add(s.toLowerCase());
+      merged.push(s);
+    }
+  }
+  return merged.slice(0, 14);
+}
+
+function wireTripTagPills(container, inputEl) {
+  if (!container || !inputEl) return;
+  const syncChips = () => {
+    const activeSet = new Set(normalizeTripTags(inputEl.value).map((x) => x.toLowerCase()));
+    container.querySelectorAll('[data-pick-trip-tag]').forEach((btn) => {
+      const tg = btn.dataset.pickTripTag || '';
+      btn.classList.toggle('active', activeSet.has(tg.toLowerCase()));
+    });
+  };
+  syncChips();
+  inputEl.addEventListener('input', syncChips);
+  container.querySelectorAll('[data-pick-trip-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tg = btn.dataset.pickTripTag || '';
+      if (!tg) return;
+      const cur = normalizeTripTags(inputEl.value);
+      const exists = cur.some((x) => x.toLowerCase() === tg.toLowerCase());
+      const next = exists
+        ? cur.filter((x) => x.toLowerCase() !== tg.toLowerCase())
+        : [...cur, tg];
+      inputEl.value = next.join(', ');
+      syncChips();
+    });
+  });
+}
 
 /** Quick modal launched from any Species Detail Page's "🥾 加入行程" button. */
 export function openQuickAddToTripModal(spDetail, onChanged = null) {
@@ -42,6 +84,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
     newTitle: '',
     newLocation: '',
     newCompanions: '',
+    newTags: '',
   };
 
   const render = () => {
@@ -88,7 +131,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
                 ${p.icon} ${esc(p.zh)}
               </button>`).join('')}
           </div>
-          <div style="display:grid; grid-template-columns:1fr 140px; gap:8px;">
+          <div class="trip-two-col">
             <input id="tq-note" type="text" value="${esc(draft.note)}" placeholder="單株觀察備註（例：溪邊大樹、盛花期、多株）" />
             <input id="tq-observer" type="text" value="${esc(draft.observer)}" placeholder="記錄人（選填）" />
           </div>
@@ -113,7 +156,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
                           ${t.isActive ? '⭐ ' : ''}${esc(t.title)}
                         </div>
                         <div style="font-size:0.75rem; color:var(--ink-3);">
-                          📅 ${esc(t.date)}${t.location ? ` · 📍 ${esc(t.location)}` : ''} · 🌿 ${(t.items || []).length} 種
+                          📅 ${esc(t.date)}${t.location ? ` · 📍 ${esc(t.location)}` : ''} · 🌿 ${(t.items || []).length} 種${(t.tags || []).length ? ` · ${t.tags.slice(0, 3).map((x) => `#${esc(x)}`).join(' ')}` : ''}
                         </div>
                       </div>
                     </label>
@@ -130,7 +173,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
           </button>
           ${draft.showNewForm ? `
             <div class="form-grid" style="margin-top:10px; padding:11px; border-radius:var(--radius-sm); background:var(--bg-alt); border:1px solid var(--border); gap:8px;">
-              <div style="display:grid; grid-template-columns:145px 1fr; gap:8px;">
+              <div class="trip-date-title-row">
                 <div class="field">
                   <label>日期</label>
                   <input id="tq-new-date" type="date" value="${esc(draft.newDate)}" />
@@ -140,7 +183,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
                   <input id="tq-new-title" type="text" value="${esc(draft.newTitle)}" placeholder="例：大帽山南坡賞蕨與樹木" />
                 </div>
               </div>
-              <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+              <div class="form-row-2">
                 <div class="field">
                   <label>地點（選填）</label>
                   <input id="tq-new-loc" type="text" value="${esc(draft.newLocation)}" placeholder="例：大帽山郊野公園" />
@@ -148,6 +191,14 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
                 <div class="field">
                   <label>同行隊友（選填）</label>
                   <input id="tq-new-comp" type="text" value="${esc(draft.newCompanions)}" placeholder="例：David、Alex" />
+                </div>
+              </div>
+              <div class="field">
+                <label>🏷️ 行程標籤（選填，逗號分隔）</label>
+                <input id="tq-new-tags" type="text" value="${esc(draft.newTags)}" placeholder="例：賞蕨, 郊野公園, 大帽山" />
+                <div id="tq-new-tag-picks" class="pill-bar" style="gap:4px; margin-top:5px;">
+                  ${getTripTagSuggestions().slice(0, 8).map((tg) => `
+                    <button type="button" class="pill" data-pick-trip-tag="${esc(tg)}" style="min-height:24px; padding:1px 8px; font-size:0.73rem;">#${esc(tg)}</button>`).join('')}
                 </div>
               </div>
               <button type="button" id="tq-btn-create-and-add" class="btn btn-primary btn-sm">
@@ -162,11 +213,18 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
       draft.note = body.querySelector('#tq-note')?.value || '';
       draft.observer = (body.querySelector('#tq-observer')?.value || '').trim();
       draft.markSeen = !!body.querySelector('#tq-mark-seen')?.checked;
+      if (body.querySelector('#tq-new-date')) draft.newDate = body.querySelector('#tq-new-date').value || draft.newDate;
+      if (body.querySelector('#tq-new-title')) draft.newTitle = body.querySelector('#tq-new-title').value || '';
+      if (body.querySelector('#tq-new-loc')) draft.newLocation = body.querySelector('#tq-new-loc').value || '';
+      if (body.querySelector('#tq-new-comp')) draft.newCompanions = body.querySelector('#tq-new-comp').value || '';
+      if (body.querySelector('#tq-new-tags')) draft.newTags = body.querySelector('#tq-new-tags').value || '';
       if (draft.observer !== (state.prefs.tripObserver || '')) {
         state.prefs.tripObserver = draft.observer;
         saveLocal();
       }
     };
+
+    wireTripTagPills(body.querySelector('#tq-new-tag-picks'), body.querySelector('#tq-new-tags'));
 
     body.querySelectorAll('[data-tq-pheno]').forEach((b) => {
       b.addEventListener('click', () => {
@@ -228,6 +286,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
       const tt = (body.querySelector('#tq-new-title')?.value || '').trim();
       const loc = (body.querySelector('#tq-new-loc')?.value || '').trim();
       const comp = (body.querySelector('#tq-new-comp')?.value || '').trim();
+      const tags = normalizeTripTags(body.querySelector('#tq-new-tags')?.value || '');
       if (!tt) {
         showToast('請填寫行程名稱或山徑路線');
         body.querySelector('#tq-new-title')?.focus();
@@ -238,6 +297,7 @@ export function openQuickAddToTripModal(spDetail, onChanged = null) {
         title: tt,
         location: loc,
         companions: comp,
+        tags,
         isActive: true,
         items: [],
       });
@@ -268,7 +328,7 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
 
   body.innerHTML = `
     <form id="trip-editor-form" class="form-grid" style="gap:10px;">
-      <div style="display:grid; grid-template-columns:150px 1fr; gap:10px;">
+      <div class="trip-date-title-row">
         <div class="field">
           <label>日期 *</label>
           <input id="te-date" type="date" value="${esc(initial.date || new Date().toISOString().slice(0, 10))}" required />
@@ -279,7 +339,7 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
         </div>
       </div>
 
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+      <div class="form-row-2">
         <div class="field">
           <label>地點／區域</label>
           <input id="te-location" type="text" value="${esc(initial.location || '')}" placeholder="例：大帽山郊野公園、嘉道理農場" />
@@ -287,6 +347,15 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
         <div class="field">
           <label>同行隊友／觀察者</label>
           <input id="te-companions" type="text" value="${esc(initial.companions || '')}" placeholder="例：David、Alex、植物組" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label>🏷️ 行程標籤（逗號或空白分隔，方便篩選與查找）</label>
+        <input id="te-tags" type="text" value="${esc((initial.tags || []).join(', '))}" placeholder="例：賞蕨, 郊野公園, 大帽山, 導賞" />
+        <div id="te-tag-picks" class="pill-bar" style="gap:5px; margin-top:6px;">
+          ${getTripTagSuggestions().map((tg) => `
+            <button type="button" class="pill" data-pick-trip-tag="${esc(tg)}" style="min-height:25px; padding:1px 9px; font-size:0.75rem;">#${esc(tg)}</button>`).join('')}
         </div>
       </div>
 
@@ -301,7 +370,7 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
       </div>
 
       <label style="display:inline-flex; align-items:center; gap:7px; font-size:0.86rem; font-weight:700; color:var(--primary); cursor:pointer;">
-        <input type="checkbox" id="te-active" ${initial.isActive || !isEdit ? 'checked' : ''} />
+        <input type="checkbox" id="te-active" ${initial.isActive || !isEdit ? 'checked' : ''} style="width:auto; flex:0 0 auto; accent-color:var(--primary);" />
         <span>⭐ 設為「當前進行中行程」（喺任何植物種詳情頁按「加入行程」時排最頂一鍵加入）</span>
       </label>
 
@@ -314,6 +383,8 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
       </div>
     </form>
   `;
+
+  wireTripTagPills(body.querySelector('#te-tag-picks'), body.querySelector('#te-tags'));
 
   body.querySelector('#te-delete')?.addEventListener('click', async () => {
     if (!confirm(`確定刪除行程「${initial.title}」及當中 ${(initial.items || []).length} 項植物紀錄？`)) return;
@@ -336,6 +407,7 @@ export function openTripEditorModal(initial = {}, onSaved = null) {
       title,
       location: body.querySelector('#te-location')?.value || '',
       companions: body.querySelector('#te-companions')?.value || '',
+      tags: normalizeTripTags(body.querySelector('#te-tags')?.value || ''),
       weather: body.querySelector('#te-weather')?.value || '',
       notes: body.querySelector('#te-notes')?.value || '',
       isActive: !!body.querySelector('#te-active')?.checked,

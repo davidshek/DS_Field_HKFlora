@@ -3966,6 +3966,92 @@ body.global-tap-dict main {
   color: #FDBA74;
   border-color: rgba(251, 146, 60, 0.34);
 }
+/* v3.22.1: Trip Card Responsive Actions, Mobile Form Grids & Trip Tag Chips */
+.trip-card-actions {
+  gap: 5px;
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+}
+.trip-add-row {
+  display: grid;
+  grid-template-columns: 1fr 130px auto;
+  gap: 7px;
+  align-items: center;
+}
+.trip-two-col {
+  display: grid;
+  grid-template-columns: 1fr 140px;
+  gap: 8px;
+}
+.trip-date-title-row {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 10px;
+}
+@media (max-width: 640px) {
+  .trip-card-actions {
+    width: 100%;
+  }
+}
+@media (max-width: 560px) {
+  .trip-add-row {
+    grid-template-columns: 1fr 1fr;
+  }
+  .trip-add-row > :first-child {
+    grid-column: 1 / -1;
+  }
+  .trip-two-col,
+  .trip-date-title-row {
+    grid-template-columns: 1fr;
+  }
+}
+.trip-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  border: 1px solid rgba(30, 77, 59, 0.25);
+  background: rgba(30, 77, 59, 0.08);
+  color: var(--primary);
+  cursor: pointer;
+  line-height: 1.45;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+.trip-tag-chip:hover,
+.trip-tag-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #FFFFFF;
+}
+.trip-tag-chip.is-add {
+  background: transparent;
+  border-style: dashed;
+  color: var(--ink-2);
+}
+.trip-tag-chip.is-add:hover {
+  background: var(--bg-alt);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+[data-theme="dark"] .trip-tag-chip {
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.3);
+  color: #86EFAC;
+}
+[data-theme="dark"] .trip-tag-chip:hover,
+[data-theme="dark"] .trip-tag-chip.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #0D1F17;
+}
+[data-theme="dark"] .trip-tag-chip.is-add {
+  background: transparent;
+  color: var(--ink-2);
+}
 [data-theme="dark"] .insect-reverse-chip:hover {
   background: rgba(217, 119, 6, 0.2);
 }

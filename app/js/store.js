@@ -837,6 +837,47 @@ export function getTripItemKey(item) {
   return `zh:${normalizeSearch(item.zh || '')}`;
 }
 
+export const TRIP_TAG_SUGGESTIONS = [
+  '賞樹',
+  '賞蕨',
+  '郊野公園',
+  '濕地／紅樹林',
+  '導賞／帶隊',
+  '夜行',
+  '香港島',
+  '新界',
+  '大嶼山',
+];
+
+export function normalizeTripTags(raw) {
+  const arr = Array.isArray(raw)
+    ? raw
+    : String(raw || '').split(/[,，、;；\s]+/);
+  const seen = new Set();
+  const out = [];
+  for (const part of arr) {
+    const clean = String(part || '').trim().replace(/^#+/, '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function getAllTripTagStats() {
+  const counts = new Map();
+  for (const t of state.trips || []) {
+    for (const tag of t.tags || []) {
+      counts.set(tag, (counts.get(tag) || 0) + 1);
+    }
+  }
+  return Array.from(counts.entries())
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag, 'zh-Hant'));
+}
+
 function normalizeTripRecord(record) {
   const now = Date.now();
   const rawItems = Array.isArray(record.items) ? record.items : [];
@@ -855,6 +896,7 @@ function normalizeTripRecord(record) {
     companions: String(record.companions || '').trim(),
     weather: String(record.weather || '').trim(),
     notes: String(record.notes || '').trim(),
+    tags: normalizeTripTags(record.tags),
     isActive: !!record.isActive,
     items: Array.from(itemMap.values()),
     createdAt: Number(record.createdAt) || now,
@@ -1185,6 +1227,7 @@ export async function importTripsJson(jsonTextList, { mode = 'merge', autoMarkSe
         weather: match.weather || inc.weather,
         companions: mergeDelimitedNames(match.companions, inc.companions),
         notes: mergeNotesSmart(match.notes, '', inc.notes, inc.companions),
+        tags: normalizeTripTags([...(match.tags || []), ...(inc.tags || [])]),
         items: mergedItems,
       });
     } else {
@@ -1238,6 +1281,7 @@ export function exportTripMarkdown(tripsInput) {
       t.location ? `**地點／路線**：${t.location}` : '',
       t.companions ? `**同行觀察者**：${t.companions}` : '',
       t.weather ? `**天氣／生境**：${t.weather}` : '',
+      t.tags?.length ? `**標籤**：${t.tags.map((x) => `#${x}`).join(' ')}` : '',
       `**共記錄植物**：${(t.items || []).length} 種`,
     ].filter(Boolean);
     if (meta.length) lines.push(meta.join(' ｜ '));
@@ -1280,7 +1324,7 @@ export function exportTripMarkdown(tripsInput) {
 export function exportTripsCsv(tripsInput) {
   const list = Array.isArray(tripsInput) ? tripsInput : [tripsInput].filter(Boolean);
   const csvEsc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const headers = ['行程日期', '行程名稱', '地點／路線', '同行者', '演化目', '科中文名', '科拉丁名', '植物中文名', '拉丁學名', '原生／外來', '物候狀態', '備註', '記錄人'];
+  const headers = ['行程日期', '行程名稱', '地點／路線', '同行者', '行程標籤', '演化目', '科中文名', '科拉丁名', '植物中文名', '拉丁學名', '原生／外來', '物候狀態', '備註', '記錄人'];
   const rows = [headers.map(csvEsc).join(',')];
   for (const t of list) {
     for (const it of t.items || []) {
@@ -1294,6 +1338,7 @@ export function exportTripsCsv(tripsInput) {
         t.title,
         t.location,
         t.companions,
+        (t.tags || []).join('、'),
         sp?.ordZh ? `${sp.ordZh} (${sp.ord || ''})` : '',
         sp?.apgZh || (fam ? taxonDisplayZh(fam) : ''),
         sp?.apg || fam?.sci || '',

@@ -19,6 +19,7 @@ import {
   findNearestOutdoorLandmark,
   getAllPhotographedTaxonKeys,
   getAllTagStats,
+  getAllTripTagStats,
   getEffectivePhotoRecord,
   getHkOutdoor,
   getTaxonTags,
@@ -58,6 +59,7 @@ const ui = {
   focusSightingId: '',
   activeTripId: '',       // Selected trip ID inside 'trips' tab ('' = list view)
   tripSort: 'recent',     // 'recent' | 'phylo'
+  tripTags: [],           // Selected tag filter(s) on Trips list (AND match)
   editingTripItemKey: '', // Inline note/phenology editor inside a trip
   // Generic Field Notes filter
   noteCategory: 'all',    // 'all' | 'pinned' | <category>
@@ -774,8 +776,9 @@ function matchesTrip(t, terms) {
   const plantText = (t.items || [])
     .map((it) => `${it.zh || ''} ${it.sci || ''} ${it.note || ''} ${it.observer || ''}`)
     .join(' ');
+  const tagText = (t.tags || []).map((tg) => `${tg} #${tg}`).join(' ');
   const hay = normalizeSearch(
-    `${t.date || ''} ${t.title || ''} ${t.location || ''} ${t.companions || ''} ${t.weather || ''} ${t.notes || ''} ${plantText}`
+    `${t.date || ''} ${t.title || ''} ${t.location || ''} ${t.companions || ''} ${t.weather || ''} ${t.notes || ''} ${tagText} ${plantText}`
   );
   return terms.every((tok) => hay.includes(tok));
 }
@@ -926,7 +929,18 @@ function renderTripsTab(body, root) {
   }
   ui.activeTripId = '';
   const terms = getSearchTerms();
-  const filtered = allTrips.filter((t) => matchesTrip(t, terms));
+  const tripTagStats = getAllTripTagStats();
+  const validTagSet = new Set(tripTagStats.map((s) => s.tag));
+  ui.tripTags = (ui.tripTags || []).filter((tg) => validTagSet.has(tg));
+  const selectedTagSet = new Set(ui.tripTags);
+  const filtered = allTrips.filter((t) => {
+    if (!matchesTrip(t, terms)) return false;
+    if (ui.tripTags.length) {
+      const tTags = new Set(t.tags || []);
+      if (!ui.tripTags.every((tg) => tTags.has(tg))) return false;
+    }
+    return true;
+  });
   const totalObs = allTrips.reduce((acc, t) => acc + (t.items?.length || 0), 0);
   const uniqSp = new Set();
   for (const t of allTrips) {
@@ -934,12 +948,12 @@ function renderTripsTab(body, root) {
   }
 
   body.innerHTML = `
-    <div class="card" style="margin-bottom:14px;">
+    <div class="card" style="margin-bottom:12px;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
         <div>
           <h3 style="margin:0; color:var(--primary); font-size:1.05rem;">🥾 野外睇植物行程記錄（共 ${allTrips.length} 次行程 · ${totalObs} 筆觀察 · ${uniqSp.size} 種不同植物）</h3>
           <p style="margin:4px 0 0; font-size:0.81rem; color:var(--ink-3);">
-            每次出野外建一個行程，隨時喺任何植物種詳情頁按「🥾 加入行程」快速打卡；亦支援導出 JSON／Markdown／CSV，或一次匯入多份隊友行程 JSON 無損整合！
+            每次出野外建一個行程，隨時喺任何植物種詳情頁按「🥾 加入行程」快速打卡；亦支援加標籤分類篩選、導出 JSON／Markdown／CSV，或一次匯入多份隊友行程 JSON 無損整合！
           </p>
         </div>
         <div class="pill-bar" style="gap:6px;">
@@ -951,6 +965,18 @@ function renderTripsTab(body, root) {
       </div>
     </div>
 
+    ${tripTagStats.length ? `
+      <div class="card trip-tag-filter-bar" style="margin-bottom:12px; padding:9px 12px;">
+        <div class="pill-bar" style="gap:6px;">
+          <span style="font-size:0.79rem; font-weight:700; color:var(--primary);">🏷️ 標籤篩選：</span>
+          <button type="button" class="pill ${ui.tripTags.length === 0 ? 'active' : ''}" id="trp-tag-clear">全部 (${allTrips.length})</button>
+          ${tripTagStats.map((st) => `
+            <button type="button" class="pill ${selectedTagSet.has(st.tag) ? 'active' : ''}" data-trp-tag-filter="${esc(st.tag)}">
+              #${esc(st.tag)} (${st.count})
+            </button>`).join('')}
+        </div>
+      </div>` : ''}
+
     ${!allTrips.length ? `
       <div class="empty-state">
         尚未建立任何野外行程記錄。<br/>
@@ -958,7 +984,10 @@ function renderTripsTab(body, root) {
         <button type="button" id="trp-empty-import" class="btn btn-soft btn-sm">📥 或直接匯入隊友／舊裝置行程 JSON</button>
       </div>
     ` : !filtered.length ? `
-      <div class="empty-state">目前搜尋關鍵字暫無符合嘅野外行程。</div>
+      <div class="empty-state">
+        目前搜尋關鍵字或所選標籤暫無符合嘅野外行程。
+        ${ui.tripTags.length ? `<div style="margin-top:8px;"><button type="button" id="trp-empty-clear-tags" class="btn btn-sm btn-soft">清除標籤篩選</button></div>` : ''}
+      </div>
     ` : `
       <div style="display:grid; gap:12px;">
         ${filtered.map((t) => {
@@ -972,7 +1001,7 @@ function renderTripsTab(body, root) {
           return `
             <article class="card trip-card ${t.isActive ? 'is-active' : ''}">
               <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:10px;">
-                <div style="flex:1; min-width:220px; cursor:pointer;" data-open-trip="${esc(t.id)}">
+                <div style="flex:1; min-width:min(220px, 100%); cursor:pointer;" data-open-trip="${esc(t.id)}">
                   <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
                     ${t.isActive ? `<span class="badge badge-native">⭐ 進行中行程</span>` : ''}
                     <span class="badge badge-hk">📅 ${esc(t.date)}</span>
@@ -983,6 +1012,11 @@ function renderTripsTab(body, root) {
                     ${t.companions ? `<span>👥 ${esc(t.companions)}</span>` : ''}
                     ${t.weather ? `<span>🌤️ ${esc(t.weather)}</span>` : ''}
                   </div>
+                  ${(t.tags || []).length ? `
+                    <div class="pill-bar" style="gap:5px; margin-top:6px;">
+                      ${t.tags.map((tg) => `
+                        <button type="button" class="trip-tag-chip ${selectedTagSet.has(tg) ? 'active' : ''}" data-card-trip-tag="${esc(tg)}" title="點擊篩選「#${esc(tg)}」行程">#${esc(tg)}</button>`).join('')}
+                    </div>` : ''}
                   ${t.notes ? `<div style="font-size:0.8rem; color:var(--ink-3); margin-top:5px; line-height:1.45;">${esc(t.notes.length > 140 ? t.notes.slice(0, 140) + '…' : t.notes)}</div>` : ''}
                   <div class="pill-bar" style="gap:5px; margin-top:8px;">
                     <span class="badge badge-both">🌿 ${items.length} 種植物</span>
@@ -991,7 +1025,7 @@ function renderTripsTab(body, root) {
                     ${items.length > previewPlants.length ? `<span style="font-size:0.74rem; color:var(--ink-3);">…等 ${items.length} 種</span>` : ''}
                   </div>
                 </div>
-                <div class="pill-bar" style="gap:5px; flex-shrink:0;">
+                <div class="pill-bar trip-card-actions">
                   <button type="button" class="btn btn-primary btn-sm" data-open-trip="${esc(t.id)}">進入植物清單 →</button>
                   <button type="button" class="btn btn-sm ${t.isActive ? 'btn-soft' : ''}" data-pin-trip="${esc(t.id)}" title="設為當前進行中行程，喺物種詳情頁一鍵加入">${t.isActive ? '⭐ 進行中' : '☆ 設為進行中'}</button>
                   <button type="button" class="btn btn-sm" data-exp-trip-json="${esc(t.id)}" title="導出此行程 JSON 俾隊友整合">📤 JSON</button>
@@ -1005,6 +1039,30 @@ function renderTripsTab(body, root) {
       </div>
     `}
   `;
+
+  const clearTags = () => {
+    ui.tripTags = [];
+    renderNotebookView(root);
+  };
+  body.querySelector('#trp-tag-clear')?.addEventListener('click', clearTags);
+  body.querySelector('#trp-empty-clear-tags')?.addEventListener('click', clearTags);
+  body.querySelectorAll('[data-trp-tag-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tg = btn.dataset.trpTagFilter;
+      if (ui.tripTags.includes(tg)) ui.tripTags = ui.tripTags.filter((x) => x !== tg);
+      else ui.tripTags = [...ui.tripTags, tg];
+      renderNotebookView(root);
+    });
+  });
+  body.querySelectorAll('[data-card-trip-tag]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const tg = btn.dataset.cardTripTag;
+      if (ui.tripTags.includes(tg)) ui.tripTags = ui.tripTags.filter((x) => x !== tg);
+      else ui.tripTags = [...ui.tripTags, tg];
+      renderNotebookView(root);
+    });
+  });
 
   body.querySelector('#trp-btn-new')?.addEventListener('click', () => {
     openTripEditorModal({}, (saved) => {
@@ -1130,9 +1188,9 @@ function renderTripDetailView(body, root, trip) {
               ${TRIP_PHENOLOGY.map((p) => `
                 <button type="button" class="pill trip-pheno-pill ${pSet.has(p.key) ? 'active' : ''}" data-er-pheno="${p.key}">${p.icon} ${esc(p.zh)}</button>`).join('')}
             </div>
-            <div style="display:grid; grid-template-columns:1fr 140px; gap:7px;">
-              <input type="text" class="er-note" value="${esc(it.note || '')}" placeholder="觀察備註…" />
-              <input type="text" class="er-obs" value="${esc(it.observer || '')}" placeholder="記錄人…" />
+            <div class="trip-two-col">
+              <input type="text" class="er-note trip-inline-input" value="${esc(it.note || '')}" placeholder="觀察備註…" />
+              <input type="text" class="er-obs trip-inline-input" value="${esc(it.observer || '')}" placeholder="記錄人…" />
             </div>
             <div style="display:flex; gap:6px; justify-content:flex-end;">
               <button type="button" class="btn btn-sm" data-er-cancel>取消</button>
@@ -1144,7 +1202,7 @@ function renderTripDetailView(body, root, trip) {
 
     return `
       <div class="trip-plant-row">
-        <div style="flex:1; min-width:200px;">
+        <div style="flex:1; min-width:0;">
           <div style="display:flex; align-items:baseline; gap:6px; flex-wrap:wrap;">
             ${sp
               ? `<a href="${taxonUrl('species', sp.id)}" style="font-weight:800; font-size:0.94rem; color:var(--primary);">${esc(it.zh || taxonDisplayZh(sp) || it.sci)}</a>`
@@ -1205,6 +1263,11 @@ function renderTripDetailView(body, root, trip) {
         ${trip.companions ? `<span>👥 同行：${esc(trip.companions)}</span>` : ''}
         ${trip.weather ? `<span>🌤️ ${esc(trip.weather)}</span>` : ''}
       </div>
+      <div class="pill-bar" style="gap:5px; margin-top:7px;">
+        ${(trip.tags || []).map((tg) => `
+          <button type="button" class="trip-tag-chip" data-det-trip-tag="${esc(tg)}" title="返回行程列表並篩選「#${esc(tg)}」">#${esc(tg)}</button>`).join('')}
+        <button type="button" id="trp-det-quick-tags" class="trip-tag-chip is-add" title="新增或編輯行程標籤">🏷️ ${(trip.tags || []).length ? '編輯標籤' : '＋ 加行程標籤'}</button>
+      </div>
       ${trip.notes ? `<p style="margin:8px 0 0; font-size:0.85rem; color:var(--ink-2); line-height:1.55; padding:8px 10px; background:var(--bg-alt); border-radius:var(--radius-sm);">${esc(trip.notes).replace(/\n/g, '<br/>')}</p>` : ''}
       ${sameDaySightings.length ? `
         <div style="margin-top:9px;">
@@ -1226,7 +1289,7 @@ function renderTripDetailView(body, root, trip) {
         <div class="pill-bar" id="trp-add-pheno-bar" style="gap:5px;">
           ${TRIP_PHENOLOGY.map((p) => `<button type="button" class="pill trip-pheno-pill" data-add-pheno="${p.key}">${p.icon} ${esc(p.zh)}</button>`).join('')}
         </div>
-        <div style="display:grid; grid-template-columns:1fr 130px auto; gap:7px; align-items:center;">
+        <div class="trip-add-row">
           <input id="trp-add-note" class="trip-inline-input" type="text" placeholder="單筆觀察備註（選填）" />
           <input id="trp-add-obs" class="trip-inline-input" type="text" value="${esc(state.prefs.tripObserver || '')}" placeholder="記錄人（選填）" />
           <button type="button" id="trp-add-submit" class="btn btn-primary btn-sm">＋ 加入清單</button>
@@ -1257,6 +1320,20 @@ function renderTripDetailView(body, root, trip) {
     ui.activeTripId = '';
     ui.editingTripItemKey = '';
     renderNotebookView(root);
+  });
+  body.querySelectorAll('[data-det-trip-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ui.activeTripId = '';
+      ui.editingTripItemKey = '';
+      ui.tripTags = [btn.dataset.detTripTag];
+      renderNotebookView(root);
+    });
+  });
+  body.querySelector('#trp-det-quick-tags')?.addEventListener('click', () => {
+    openTripEditorModal(trip, (saved) => {
+      if (!saved) ui.activeTripId = '';
+      renderNotebookView(root);
+    });
   });
   body.querySelector('#trp-det-pin')?.addEventListener('click', async () => {
     const saved = await setActiveTrip(trip.id);

@@ -1,5 +1,5 @@
-/* Hong Kong Field Flora — Offline-First Service Worker (v3.22.0) */
-const CACHE_NAME = 'hk-flora-v32';
+/* Hong Kong Field Flora — Offline-First Service Worker (v3.22.1) */
+const CACHE_NAME = 'hk-flora-v33';
 const TILE_CACHE = 'hk-flora-tiles-v1';
 
 const APP_SHELL = [

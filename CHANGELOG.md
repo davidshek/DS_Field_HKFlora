@@ -5,6 +5,20 @@
 
 ---
 
+## v3.22.1 (2026-12-30) — 野外行程自訂 Tag 篩選系統 × 手機窄屏行程卡排版修復
+### 新增與修正
+1. **野外行程自訂 Tag（篩選、查找、無損合併與多格式導出）**（`app/js/store.js`、`app/js/tripModal.js`、`app/js/views/notebookView.js`、`app/css/styles.css`）：
+   - 行程資料結構新增 `tags` 陣列（`normalizeTripTags()` 自動去 `#`、去重，並提供 `getAllTripTagStats()` 統計）。
+   - 於「新增／編輯行程彈窗」及「物種詳情頁即場開新行程表單」加入 **`🏷️ 行程標籤`** 輸入框與**一鍵點擊重用已有標籤／常用野外標籤快選**（`賞樹`、`賞蕨`、`郊野公園`、`濕地／紅樹林`、`導賞／帶隊`、`夜行` 等）。
+   - 行程列表頂部新增 **`🏷️ 標籤篩選`** 列（支援單選及多標籤交集篩選與一鍵清除）；行程卡與行程詳情頁均顯示可點擊 **`#標籤`** 膠囊即時篩選；全域搜尋框同步支援搜尋行程標籤。
+   - 多隊友 JSON 無損合併時自動聯集雙方 `tags`；導出 **JSON**、**Markdown 報告**（`**標籤**`）及 **CSV／Excel**（新增 `行程標籤` 欄）完整保留標籤。
+2. **修復 iPhone／手機窄屏行程卡操作按鈕右側截斷與響應式優化**（`app/js/views/notebookView.js`、`app/js/tripModal.js`、`app/css/styles.css`）：
+   - 移除 `.trip-card` 按鈕列 `flex-shrink: 0` 並改用 `.trip-card-actions`（窄屏自動滿寬換行，全部 6 粒按鈕 100% 完整顯示）；將行程詳情頁快速加入列（`.trip-add-row`）、單筆編輯列（`.trip-two-col`）及彈窗表單列（`.trip-date-title-row`／`.form-row-2`）改為響應式折疊，確保 390px 手機零水平溢出。
+3. **快取與 390px 實機視口驗證**（`app/sw.js`、`app/data/meta.json`、`app/js/app.js`、`scripts/build_data.py`）：
+   - Service Worker 升版至 **`hk-flora-v33`**；通過 `verify_app.py`（23 個 JS 模組＋65 端點 HTTP 200）及 Headless Edge CDP **390×844 手機視口** 4/4 自動化與截圖目視檢核（`docOverflow: 0`、`clippedBtns: []`、0 console errors）。
+
+---
+
 ## v3.22.0 (2026-12-30) — Phase 26：野外植物行程記錄系統（詳細頁一鍵加入行程 × 多檔無損匯入整合 × 多格式導出）
 ### 新增與優化
 1. **IndexedDB v3 野外行程資料層、多格式導出與多隊友無損合併引擎**（`app/js/store.js`）：
